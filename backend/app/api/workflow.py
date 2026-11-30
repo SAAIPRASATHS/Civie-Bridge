@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.agents.duplicate import ComplaintSnapshot
 from app.agents.evidence import EvidenceImage
 from app.agents.workflow import WorkflowInputs, get_workflow
-from app.api.deps import AuthenticatedUser, OfficerUser
+from app.api.deps import OFFICER_ROLES, AuthenticatedUser, OfficerUser
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.uploads import UploadValidationError, validate_image_upload
@@ -221,6 +221,14 @@ def _ensure_enabled() -> None:
 )
 def run_workflow(payload: WorkflowRunRequest, user: AuthenticatedUser) -> WorkflowRunResult:
     _ensure_enabled()
+    if payload.persist and user.role not in OFFICER_ROLES:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail=(
+                "only an officer or administrator may persist workflow runs directly; "
+                "citizens should submit via /api/citizen/complaints"
+            ),
+        )
     logger.info("Workflow run requested by account %s", user.id)
     inputs = payload.to_inputs()
     workflow = get_workflow()

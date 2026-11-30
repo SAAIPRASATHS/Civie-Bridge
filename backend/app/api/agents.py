@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.agents.pipeline import get_pipeline
+from app.api.deps import OFFICER_ROLES, AuthenticatedUser
 from app.core.logging import get_logger
 from app.database.session import get_session
 from app.schemas.agent import ClassificationResult, ComplaintAnalysis, IntakeResult
@@ -83,7 +84,8 @@ def _intake(text: str) -> IntakeResult:
         "model enriches it and every model claim is checked against the citizen's words."
     ),
 )
-def run_intake(payload: IntakeRequest) -> IntakeResult:
+def run_intake(payload: IntakeRequest, user: AuthenticatedUser) -> IntakeResult:
+    logger.debug("Intake requested by account %s", user.id)
     return _intake(payload.text)
 
 
@@ -97,7 +99,8 @@ def run_intake(payload: IntakeRequest) -> IntakeResult:
         "cannot invent one. Low confidence flags the complaint for human review."
     ),
 )
-def run_classification(payload: ClassifyRequest) -> ClassificationResult:
+def run_classification(payload: ClassifyRequest, user: AuthenticatedUser) -> ClassificationResult:
+    logger.debug("Classification requested by account %s", user.id)
     pipeline = get_pipeline()
     intake = payload.intake if payload.intake is not None else _intake(payload.text or "")
     return pipeline.classification.run(intake)
@@ -110,10 +113,20 @@ def run_classification(payload: ClassifyRequest) -> ClassificationResult:
     description=(
         "Runs both agents and returns their validated results together. With "
         "``persist=true`` the analysis is also written to the complaints table with "
-        "one agent_execution_logs row per step."
+        "one agent_execution_logs row per step (officer or administrator only)."
     ),
 )
-def analyze_complaint(payload: AnalyzeRequest, session: SessionDep) -> ComplaintAnalysis:
+def analyze_complaint(
+    payload: AnalyzeRequest, session: SessionDep, user: AuthenticatedUser
+) -> ComplaintAnalysis:
+    if payload.persist and user.role not in OFFICER_ROLES:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail=(
+                "only an officer or administrator may persist analyses directly; "
+                "citizens should submit via /api/citizen/complaints"
+            ),
+        )
     pipeline = get_pipeline()
 
     if not payload.persist:

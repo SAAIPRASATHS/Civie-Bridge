@@ -200,6 +200,7 @@ def _execute(
     *,
     settings: Settings,
     timeout_seconds: float | None = None,
+    started_at: datetime | None = None,
 ) -> _NodeOutcome:
     """Run one agent action with a timeout and a bounded number of retries.
 
@@ -209,13 +210,28 @@ def _execute(
     immediately rather than being retried blindly.
     """
     attempts = max(1, settings.orchestration_max_node_attempts)
-    timeout = (
+    base_timeout = (
         settings.orchestration_node_timeout_seconds if timeout_seconds is None else timeout_seconds
     )
     last_error: str | None = None
     duration_ms = 0.0
 
     for attempt in range(1, attempts + 1):
+        timeout = base_timeout
+        if started_at is not None and settings.orchestration_total_timeout_seconds > 0:
+            elapsed = (datetime.now(UTC) - started_at).total_seconds()
+            remaining = settings.orchestration_total_timeout_seconds - elapsed
+            if remaining <= 0:
+                return _NodeOutcome(
+                    result=None,
+                    status=AgentExecutionStatus.FAILED,
+                    attempt=attempt - 1,
+                    duration_ms=duration_ms,
+                    error="AgentTimeoutError: workflow total timeout exceeded",
+                    degraded=True,
+                )
+            timeout = min(base_timeout, remaining)
+
         started = time.perf_counter()
         try:
             result = _call_with_timeout(action, timeout)
@@ -327,7 +343,9 @@ def _build_nodes(deps: WorkflowDependencies) -> dict[str, Callable[..., dict[str
             )
             return _fail(state, NODE_INTAKE, empty, label="intake")
 
-        outcome = _execute(lambda: deps.pipeline.intake.run(text), settings=settings)
+        outcome = _execute(
+            lambda: deps.pipeline.intake.run(text), settings=settings, started_at=state.started_at
+        )
         if outcome.result is None:
             return _fail(state, NODE_INTAKE, outcome, label="intake")
 
@@ -371,7 +389,9 @@ def _build_nodes(deps: WorkflowDependencies) -> dict[str, Callable[..., dict[str
             )
 
         outcome = _execute(
-            lambda: deps.pipeline.classification.run(state.intake), settings=settings
+            lambda: deps.pipeline.classification.run(state.intake),
+            settings=settings,
+            started_at=state.started_at,
         )
         if outcome.result is None:
             return _fail(state, NODE_CLASSIFICATION, outcome, label="classification")
@@ -424,6 +444,7 @@ def _build_nodes(deps: WorkflowDependencies) -> dict[str, Callable[..., dict[str
                 longitude=state.longitude,
             ),
             settings=settings,
+            started_at=state.started_at,
         )
         if outcome.result is None:
             return _fail(state, NODE_DUPLICATE, outcome, label="duplicate detection")
@@ -476,7 +497,7 @@ def _build_nodes(deps: WorkflowDependencies) -> dict[str, Callable[..., dict[str
                 for image in images
             ]
 
-        outcome = _execute(analyse, settings=settings)
+        outcome = _execute(analyse, settings=settings, started_at=state.started_at)
         if outcome.result is None:
             return _fail(state, NODE_EVIDENCE, outcome, label="evidence analysis")
 
@@ -510,7 +531,9 @@ def _build_nodes(deps: WorkflowDependencies) -> dict[str, Callable[..., dict[str
             latitude=state.latitude,
             longitude=state.longitude,
         )
-        outcome = _execute(lambda: deps.routing.run(payload), settings=settings)
+        outcome = _execute(
+            lambda: deps.routing.run(payload), settings=settings, started_at=state.started_at
+        )
         if outcome.result is None:
             return _fail(state, NODE_ROUTING, outcome, label="routing")
 
@@ -545,7 +568,9 @@ def _build_nodes(deps: WorkflowDependencies) -> dict[str, Callable[..., dict[str
             ward=state.intake.ward if state.intake else None,
             available_evidence=available,
         )
-        outcome = _execute(lambda: deps.resolution.run(payload), settings=settings)
+        outcome = _execute(
+            lambda: deps.resolution.run(payload), settings=settings, started_at=state.started_at
+        )
         if outcome.result is None:
             return _fail(state, NODE_RESOLUTION, outcome, label="resolution recommendation")
 

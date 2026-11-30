@@ -30,7 +30,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents.resolution import ResolutionAgent, ResolutionInput
 from app.agents.routing import RoutingAgent, RoutingInput
-from app.api.deps import OfficerUser, SessionDep
+from app.api.deps import AuthenticatedUser, OfficerUser, SessionDep
 from app.core.logging import get_logger
 from app.models.assignment import ComplaintAssignment
 from app.models.complaint import Complaint
@@ -195,7 +195,10 @@ def _routing_input_from_complaint(complaint: Complaint) -> RoutingInput:
         "no recommendation."
     ),
 )
-def recommend_routing(payload: RoutingRecommendRequest) -> RoutingRecommendation:
+def recommend_routing(
+    payload: RoutingRecommendRequest, user: AuthenticatedUser
+) -> RoutingRecommendation:
+    logger.debug("Routing recommendation requested by account %s", user.id)
     return _ROUTING_AGENT.run(
         RoutingInput(
             text=payload.text,
@@ -392,7 +395,10 @@ def decide_routing(
         "closed, and an officer must approve any status change."
     ),
 )
-def recommend_resolution(payload: ResolutionRecommendRequest) -> ResolutionRecommendation:
+def recommend_resolution(
+    payload: ResolutionRecommendRequest, user: AuthenticatedUser
+) -> ResolutionRecommendation:
+    logger.debug("Resolution recommendation requested by account %s", user.id)
     return _RESOLUTION_AGENT.run(
         ResolutionInput(
             text=payload.text,

@@ -106,10 +106,9 @@ class Settings(BaseSettings):
     orchestration_interrupt_for_review: bool = False
 
     # -- Authentication and authorisation (Phase 7) ------------------------
-    # The prototype ships with real server-side sessions because a role check
-    # performed only in the browser is not a role check at all. Every officer
-    # action endpoint resolves the caller from the signed session cookie.
-    auth_enabled: bool = True
+    # The prototype enforces server-side sessions on every protected route; the
+    # browser is never trusted. Every officer action endpoint resolves the
+    # caller from the signed session cookie.
     #: HMAC key for the signed session cookie. The default keeps the prototype
     #: runnable out of the box; set a long random value in any real deployment.
     session_secret_key: str = "civicbridge-prototype-session-key-change-me"

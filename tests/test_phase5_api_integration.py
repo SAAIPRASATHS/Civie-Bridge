@@ -285,6 +285,19 @@ def test_resolution_recommend_rejects_unknown_fields(client: TestClient) -> None
     assert response.status_code == 422
 
 
+def test_inline_recommendation_endpoints_require_authentication(
+    anonymous_client: TestClient,
+) -> None:
+    routing_resp = anonymous_client.post(
+        "/api/routing/recommend", json={"category": "waste_management"}
+    )
+    resolution_resp = anonymous_client.post(
+        "/api/resolution/recommend", json={"category": "water_supply"}
+    )
+    assert routing_resp.status_code == 401
+    assert resolution_resp.status_code == 401
+
+
 # ---------------------------------------------------------------------------
 # 3. Stored-complaint routing recommendation (database)
 # ---------------------------------------------------------------------------
