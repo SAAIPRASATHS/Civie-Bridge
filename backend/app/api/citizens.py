@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents.evidence import EvidenceImage
@@ -603,6 +603,9 @@ def list_my_complaints(
     offset: int = Query(0, ge=0),
 ) -> CitizenComplaintPage:
     try:
+        total = session.execute(
+            select(func.count()).select_from(Complaint).where(Complaint.citizen_id == citizen.id)
+        ).scalar_one()
         rows = (
             session.execute(
                 select(Complaint)
@@ -619,7 +622,7 @@ def list_my_complaints(
         raise _database_unavailable(exc) from exc
 
     return CitizenComplaintPage(
-        total=len(rows),
+        total=total,
         limit=limit,
         offset=offset,
         returned=len(rows),

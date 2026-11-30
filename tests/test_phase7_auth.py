@@ -654,3 +654,98 @@ def test_the_dashboard_opens_a_freshly_submitted_complaint(
     finally:
         app.dependency_overrides.pop(get_optional_user, None)
         _purge(complaint_id)
+
+
+@requires_database
+@requires_citizen
+def test_citizen_pagination_reports_true_total(
+    as_citizen,
+    citizen_user,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workflow = _workflow()
+    monkeypatch.setattr("app.api.citizens.get_workflow", lambda: workflow)
+    created_ids: list[uuid.UUID] = []
+
+    try:
+        for index in range(3):
+            created = client.post(
+                "/api/citizen/complaints",
+                json={
+                    "text": f"{GARBAGE} (item {index})",
+                    "request_id": f"req-page-{uuid.uuid4().hex[:10]}",
+                },
+            )
+            assert created.status_code == 201
+            created_ids.append(uuid.UUID(created.json()["complaint"]["complaint_id"]))
+
+        first_page = client.get("/api/citizen/complaints", params={"limit": 2, "offset": 0})
+        assert first_page.status_code == 200
+        first_body = first_page.json()
+        assert first_body["total"] >= 3
+        assert first_body["returned"] == 2
+
+        next_page = client.get(
+            "/api/citizen/complaints",
+            params={"limit": 2, "offset": first_body["total"] - 1},
+        )
+        assert next_page.status_code == 200
+        next_body = next_page.json()
+        assert next_body["total"] == first_body["total"]
+        assert next_body["returned"] == 1
+    finally:
+        _purge(*created_ids)
+
+
+@requires_database
+@requires_citizen
+@requires_officer
+def test_submission_leaves_department_unassigned_until_officer_approves(
+    citizen_user,
+    officer_user,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workflow = _workflow()
+    monkeypatch.setattr("app.api.citizens.get_workflow", lambda: workflow)
+    client = TestClient(app)
+
+    app.dependency_overrides[get_optional_user] = lambda: citizen_user
+    try:
+        created = client.post(
+            "/api/citizen/complaints",
+            json={
+                "text": "Garbage has not been collected near Ward 5 for five days.",
+                "ward": "5",
+                "request_id": f"req-assign-{uuid.uuid4().hex[:10]}",
+            },
+        )
+        assert created.status_code == 201
+        complaint_id = uuid.UUID(created.json()["complaint"]["complaint_id"])
+    finally:
+        app.dependency_overrides[get_optional_user] = lambda: officer_user
+
+    try:
+        session = get_session_factory()()
+        try:
+            stored = session.get(Complaint, complaint_id)
+            assert stored is not None
+            assert stored.current_department_id is None
+        finally:
+            session.close()
+
+        decision = client.post(
+            f"/api/complaints/{complaint_id}/routing/decision",
+            json={"decision": "approve", "reason": "Confirmed Ward 5 SWM"},
+        )
+        assert decision.status_code == 200
+        assert decision.json()["assigned"] is True
+        assert decision.json()["department_code"] == "SWM"
+
+        detail = client.get(f"/api/officer/complaints/{complaint_id}")
+        assert detail.status_code == 200
+        assert detail.json()["complaint"]["department_is_approved"] is True
+        assert detail.json()["complaint"]["recommended_department_code"] == "SWM"
+    finally:
+        app.dependency_overrides.pop(get_optional_user, None)
+        _purge(complaint_id)

@@ -221,7 +221,8 @@ def test_analysis_is_persisted_with_one_log_per_agent() -> None:
         assert complaint.category is ComplaintCategory.WASTE_MANAGEMENT
         assert complaint.priority is ComplaintPriority.HIGH
         assert complaint.classification_confidence is not None
-        assert complaint.current_department_id is not None
+        # AI persistence records the suggestion in logs but never pre-assigns the complaint.
+        assert complaint.current_department_id is None
         assert analysis.steps == ["intake", "classification", "persisted"]
 
         logs = (
@@ -236,6 +237,7 @@ def test_analysis_is_persisted_with_one_log_per_agent() -> None:
         assert [log.agent_name for log in logs] == [AgentName.INTAKE, AgentName.CLASSIFICATION]
         assert [log.step_index for log in logs] == [0, 1]
         assert logs[0].input_payload["text"] == ENGLISH_COMPLAINT
+        assert logs[1].output_payload["department_code"] == "SWM"
     finally:
         # The flush is rolled back: the seeded dataset is never mutated.
         session.rollback()
@@ -272,10 +274,32 @@ def test_undetermined_complaint_is_persisted_for_human_review() -> None:
 
 
 @pytest.fixture()
-def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def client(as_officer, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     pipeline = ComplaintPipeline.build(use_llm=False)
     monkeypatch.setattr("app.api.agents.get_pipeline", lambda: pipeline)
     return TestClient(app)
+
+
+def test_agent_endpoints_require_authentication(anonymous_client: TestClient) -> None:
+    for path in ("/api/agents/intake", "/api/agents/classify", "/api/agents/analyze-complaint"):
+        response = anonymous_client.post(path, json={"text": ENGLISH_COMPLAINT})
+        assert response.status_code == 401
+
+
+def test_citizen_cannot_persist_via_analyze_endpoint(
+    as_citizen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = ComplaintPipeline.build(use_llm=False)
+    monkeypatch.setattr("app.api.agents.get_pipeline", lambda: pipeline)
+    citizen_client = TestClient(app)
+
+    response = citizen_client.post(
+        "/api/agents/analyze-complaint",
+        json={"text": ENGLISH_COMPLAINT, "persist": True},
+    )
+
+    assert response.status_code == 403
+    assert "officer" in response.json()["detail"]
 
 
 def test_api_intake_endpoint(client: TestClient) -> None:

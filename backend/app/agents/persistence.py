@@ -22,7 +22,6 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.models.agent_execution_log import AgentExecutionLog
 from app.models.complaint import Complaint
-from app.models.department import Department
 from app.models.enums import AgentExecutionStatus, AgentName, ComplaintStatus
 from app.schemas.agent import (
     ClassificationResult,
@@ -200,12 +199,8 @@ def persist_analysis(
     intake = analysis.intake
     classification = analysis.classification
 
-    department_id: uuid.UUID | None = None
-    if classification.department_code:
-        department_id = session.execute(
-            select(Department.id).where(Department.code == classification.department_code)
-        ).scalar_one_or_none()
-
+    # Never pre-assign ``current_department_id`` during AI persistence: only
+    # an explicit officer approval writes a department assignment.
     complaint = Complaint(
         reference_id=reference_id or generate_reference_id(session),
         citizen_id=citizen_id,
@@ -217,7 +212,7 @@ def persist_analysis(
         status=_status_for(intake, classification),
         category=classification.category,
         priority=classification.priority,
-        current_department_id=department_id,
+        current_department_id=None,
         classification_confidence=classification.confidence,
         classification_explanation=classification.reasoning,
         urgency_score=classification.urgency_score,

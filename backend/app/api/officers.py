@@ -493,6 +493,41 @@ def _stored_evidence_results(rows: list[AgentExecutionLog]) -> list[EvidenceAnal
     return results
 
 
+def _summarize_page_rows(
+    session, rows: list[tuple[Complaint, Department | None]]
+) -> list[OfficerComplaintSummary]:
+    identifiers = [complaint.id for complaint, _ in rows]
+    evidence_counts: dict[uuid.UUID, int] = {}
+    approved_ids: set[uuid.UUID] = set()
+    if identifiers:
+        evidence_counts = dict(
+            session.execute(
+                select(ComplaintEvidence.complaint_id, func.count())
+                .where(ComplaintEvidence.complaint_id.in_(identifiers))
+                .group_by(ComplaintEvidence.complaint_id)
+            ).all()
+        )
+        approved_ids = set(
+            session.execute(
+                select(ComplaintAssignment.complaint_id)
+                .where(
+                    ComplaintAssignment.complaint_id.in_(identifiers),
+                    ComplaintAssignment.approval_status == AssignmentApprovalStatus.APPROVED,
+                )
+                .distinct()
+            ).scalars()
+        )
+    return [
+        _summary(
+            complaint,
+            department=department,
+            evidence_count=evidence_counts.get(complaint.id, 0),
+            department_is_approved=complaint.id in approved_ids,
+        )
+        for complaint, department in rows
+    ]
+
+
 def _duplicate_reference_for(session, complaint: Complaint) -> str | None:
     if complaint.duplicate_of_id is None:
         return None
@@ -658,24 +693,7 @@ def list_complaints(
         rows = session.execute(
             statement.order_by(Complaint.reported_at.desc()).offset(offset).limit(limit)
         ).all()
-        identifiers = [complaint.id for complaint, _ in rows]
-        evidence_counts: dict[uuid.UUID, int] = {}
-        if identifiers:
-            evidence_counts = dict(
-                session.execute(
-                    select(ComplaintEvidence.complaint_id, func.count())
-                    .where(ComplaintEvidence.complaint_id.in_(identifiers))
-                    .group_by(ComplaintEvidence.complaint_id)
-                ).all()
-            )
-        items = [
-            _summary(
-                complaint,
-                department=department,
-                evidence_count=evidence_counts.get(complaint.id, 0),
-            )
-            for complaint, department in rows
-        ]
+        items = _summarize_page_rows(session, rows)
     except SQLAlchemyError as exc:
         session.rollback()
         raise _database_unavailable(exc) from exc
@@ -719,24 +737,7 @@ def review_queue(
             .offset(offset)
             .limit(limit)
         ).all()
-        identifiers = [complaint.id for complaint, _ in rows]
-        evidence_counts: dict[uuid.UUID, int] = {}
-        if identifiers:
-            evidence_counts = dict(
-                session.execute(
-                    select(ComplaintEvidence.complaint_id, func.count())
-                    .where(ComplaintEvidence.complaint_id.in_(identifiers))
-                    .group_by(ComplaintEvidence.complaint_id)
-                ).all()
-            )
-        items = [
-            _summary(
-                complaint,
-                department=department,
-                evidence_count=evidence_counts.get(complaint.id, 0),
-            )
-            for complaint, department in rows
-        ]
+        items = _summarize_page_rows(session, rows)
     except SQLAlchemyError as exc:
         session.rollback()
         raise _database_unavailable(exc) from exc

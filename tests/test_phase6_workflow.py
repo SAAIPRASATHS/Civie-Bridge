@@ -28,6 +28,7 @@ import base64
 import json
 import sys
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import cv2
@@ -621,6 +622,28 @@ def test_retry_of_a_successful_node_cannot_duplicate_a_side_effect() -> None:
     assert calls["count"] == 1
 
 
+def test_total_timeout_exceeded_degrades_without_calling_action() -> None:
+    config = settings.model_copy(
+        update={"orchestration_total_timeout_seconds": 10.0, "orchestration_node_timeout_seconds": 5.0}
+    )
+    called = {"flag": False}
+
+    def should_not_run() -> str:
+        called["flag"] = True
+        return "never"
+
+    outcome = _execute(
+        should_not_run,
+        settings=config,
+        started_at=datetime.now(UTC) - timedelta(seconds=30),
+    )
+
+    assert outcome.status is AgentExecutionStatus.FAILED
+    assert outcome.degraded is True
+    assert "total timeout" in (outcome.error or "").lower()
+    assert called["flag"] is False
+
+
 # ---------------------------------------------------------------------------
 # 7. Human-review interruption and resumption
 # ---------------------------------------------------------------------------
@@ -677,6 +700,34 @@ def test_resume_of_a_run_that_never_paused_is_safe() -> None:
 # ---------------------------------------------------------------------------
 # 8. The versioned orchestration endpoints (offline)
 # ---------------------------------------------------------------------------
+
+
+def test_run_endpoint_requires_authentication(
+    anonymous_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    deterministic_workflow: ComplaintWorkflow,
+) -> None:
+    monkeypatch.setattr("app.api.workflow.get_workflow", lambda: deterministic_workflow)
+
+    response = anonymous_client.post("/api/v1/workflow/run", json={"text": GARBAGE})
+
+    assert response.status_code == 401
+
+
+def test_citizen_cannot_persist_workflow_run_directly(
+    citizen_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    deterministic_workflow: ComplaintWorkflow,
+) -> None:
+    monkeypatch.setattr("app.api.workflow.get_workflow", lambda: deterministic_workflow)
+
+    response = citizen_client.post(
+        "/api/v1/workflow/run",
+        json={"text": GARBAGE, "persist": True},
+    )
+
+    assert response.status_code == 403
+    assert "officer" in response.json()["detail"]
 
 
 def test_run_endpoint_returns_the_assembled_result(
@@ -774,11 +825,11 @@ def test_run_endpoint_persists_once_and_never_writes_the_audit_trail(
             )
             assert len(rows) == 1
             complaint = rows[0]
-            # Advisory only: the complaint is created at SUBMITTED with the
-            # *suggested* department recorded (the pre-existing Phase 3
-            # persistence behaviour), but nothing is assigned, merged, resolved
-            # or closed, and no audit row is written (asserted below).
+            # Advisory only: the complaint is created at SUBMITTED with no
+            # department pre-assigned, nothing is merged, resolved or closed,
+            # and no audit row is written (asserted below).
             assert complaint.status is ComplaintStatus.SUBMITTED
+            assert complaint.current_department_id is None
             assert complaint.duplicate_of_id is None
             assert complaint.resolved_at is None
             assert complaint.closed_at is None
