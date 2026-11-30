@@ -255,7 +255,7 @@ describe('the sign-in form', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
     expect(
-      await screen.findByText('Your session has ended. Please sign in again.'),
+      await screen.findByText('Incorrect email or password'),
     ).toBeInTheDocument()
     expect(authApi.login).toHaveBeenCalledTimes(1)
   })

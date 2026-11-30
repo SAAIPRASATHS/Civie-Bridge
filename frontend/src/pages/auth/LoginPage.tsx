@@ -84,7 +84,11 @@ export default function LoginPage() {
             <form className="space-y-4" onSubmit={handleSubmit} noValidate>
               {error ? (
                 <Alert tone="danger" role="alert">
-                  {error instanceof ApiError ? error.userMessage : error.message}
+                  {error instanceof ApiError
+                    ? error.kind === 'unauthorized' && error.detail
+                      ? error.detail
+                      : error.userMessage
+                    : error.message}
                 </Alert>
               ) : null}
 
