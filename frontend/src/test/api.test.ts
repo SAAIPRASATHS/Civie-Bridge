@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   ApiError,
+  adminApi,
   apiClient,
   citizenApi,
   decisionApi,
@@ -186,5 +187,55 @@ describe('service modules', () => {
       candidate_id: 'complaint-2',
       decision: 'reject',
     })
+  })
+
+  it('serialises citizen clarification, feedback, and officer status/admin endpoints', async () => {
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: {} } as never)
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: {} } as never)
+    const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue({ data: {} } as never)
+
+    await citizenApi.stats()
+    expect(get).toHaveBeenCalledWith('/citizen/stats')
+
+    await citizenApi.submitClarification('CB-2026-0001', { response_text: 'Behind school gate' })
+    expect(post).toHaveBeenCalledWith('/citizen/complaints/CB-2026-0001/clarify', {
+      response_text: 'Behind school gate',
+    })
+
+    await citizenApi.submitFeedback('CB-2026-0001', { rating: 5, would_reopen: false })
+    expect(post).toHaveBeenCalledWith('/citizen/complaints/CB-2026-0001/feedback', {
+      rating: 5,
+      would_reopen: false,
+    })
+
+    await officerApi.updateStatus('c-1', {
+      target_status: 'resolved',
+      reason: 'Cleaned',
+      resolution_notes: 'Cleared bin',
+    })
+    expect(post).toHaveBeenCalledWith('/officer/complaints/c-1/status', {
+      target_status: 'resolved',
+      reason: 'Cleaned',
+      resolution_notes: 'Cleared bin',
+    })
+
+    await officerApi.reviewEvidence('c-1', 'ev-1', { verification_status: 'verified_relevant' })
+    expect(patch).toHaveBeenCalledWith('/officer/complaints/c-1/evidence/ev-1', {
+      verification_status: 'verified_relevant',
+    })
+
+    await decisionApi.decideRouting('c-1', {
+      decision: 'reassign',
+      department_code: 'RIM',
+      reason: 'Manual override',
+    })
+    expect(post).toHaveBeenCalledWith('/complaints/c-1/routing/decision', {
+      decision: 'reassign',
+      department_code: 'RIM',
+      reason: 'Manual override',
+    })
+
+    await adminApi.systemHealth()
+    expect(get).toHaveBeenCalledWith('/admin/system-health')
   })
 })

@@ -13,28 +13,28 @@ classifies and de-duplicates them, routes them to the responsible municipal
 department, drafts resolution recommendations, watches SLA deadlines, and keeps a
 human officer in the loop for every consequential decision.
 
-> **Status: Phase 7 complete — the whole system now sits behind server-side
-> authentication and role-based authorisation, with a citizen portal
-> (`/api/citizen/*`) and a read-only officer dashboard (`/api/officer/*`) over
-> the Phase 6 LangGraph workflow.** A signed, HttpOnly session cookie replaces
-> any browser-side trust: the caller is re-resolved from the database on every
-> request, uploads are validated at the boundary, and every consequential
-> decision still requires a human officer. Phases 8–10 (the web applications,
-> analytics and evaluation) are still to come.
+> **Status: Phases 1–9 complete — full-stack Citizen Portal (`/app`), Officer
+> Dashboard (`/officer`), and Administrator Control Plane (`/admin`) wired to
+> FastAPI + PostgreSQL + LangGraph + Ollama over server-side HttpOnly session
+> cookies.** Every consequential decision (duplicate links, department routing &
+> manual overrides, complaint status transitions, escalation execution, evidence
+> verification, resolution/closure) remains strictly human-gated with audit trails.
 
 ---
 
-## 1. Current state (Phases 1–7)
+## 1. Current state (Phases 1–9)
 
 | Phase | Delivered and verified |
 |---|---|
-| **1 — Environment** | Repository structure, `.env` configuration, PostgreSQL 17 database + least-privilege role, SQLAlchemy access layer, Ollama integration, `python -m app.cli health` → **7 passed / 0 failed / 0 skipped** |
-| **2 — Database and dataset** | SQLAlchemy 2.0 models for all **10 tables**, **11 native PG enum types**, one reversible Alembic migration (`0255b8fcf1e2`), a **1,050-complaint** synthetic dataset (English / Tamil / Tamil-transliterated, duplicates planted) and a prototype department directory + service guidelines |
-| **3 — Agents** | **Complaint Intake Agent** and **Classification Agent**, Pydantic result schemas, three FastAPI endpoints, DB persistence with one agent-execution log per step, and 49 agent tests |
-| **4 — Agents + integration** | **Duplicate Detection Agent** (offline TF-IDF + Haversine; 70/30 text/geography; category guard) and **Evidence Verification Agent** (OpenCV measurements only), Pydantic schemas, an offline benchmark harness (`ml/duplicate_detection/`), **four new FastAPI endpoints**, the human-approval link-review workflow and **31 duplicate-detection tests** |
-| **5 — Routing and resolution** | **Department Routing Agent** (deterministic rule-match over the prototype directory) and **Resolution Recommendation Agent** (prototype service guidelines + unverified SLA disclosure), Pydantic schemas, **four new FastAPI endpoints**, the officer assignment-approval workflow and **47 routing/resolution tests** |
-| **6 — Orchestration** | **LangGraph workflow** wiring the six agents into one observable run (typed Pydantic state, per-node timing, bounded retries and timeouts, degraded-mode handling, a human-review checkpoint with an in-process checkpointer), a **versioned `/api/v1/workflow` endpoint pair** and **25 orchestration tests** |
-| **7 — Integration** | **Server-side session authentication** (scrypt hashes, HMAC-signed HttpOnly cookie) with typed **role guards** (`CitizenUser` / `OfficerUser` / `AdminUser`), a **citizen portal** (submit English/Tamil complaints with validated evidence uploads, track your own) and a **read-only officer dashboard** (list, review queue, department directory, detail + audit trail), plus **36 authentication/RBAC/portal/dashboard tests** |
+| **1 — Environment** | Repository structure, `.env` configuration, PostgreSQL 17 database + least-privilege role, SQLAlchemy access layer, Ollama integration (`python -m app.cli health`) |
+| **2 — Database and dataset** | SQLAlchemy 2.0 models across **11 tables** (adding `complaint_feedback`), **11 native PG enum types**, reversible Alembic migrations (`0255b8fcf1e2` → `9a4c2d8f1b01`), **1,050-complaint** synthetic dataset + prototype department directory & service guidelines |
+| **3 — Agents** | **Complaint Intake Agent** and **Classification Agent**, Pydantic result schemas, protected FastAPI endpoints, DB persistence with per-step agent execution logs |
+| **4 — Agents + integration** | **Duplicate Detection Agent** (offline TF-IDF + Haversine; 70/30 text/geography; category guard) and **Evidence Verification Agent** (OpenCV measurements only), offline benchmark harness (`ml/duplicate_detection/`), officer link-review workflow |
+| **5 — Routing and resolution** | **Department Routing Agent** (deterministic rule-match over prototype directory) and **Resolution Recommendation Agent** (prototype guidelines + unverified SLA disclosure), officer assignment approval & manual override (`reassigned`) workflow |
+| **6 — Orchestration** | **LangGraph workflow** wiring the six agents into one observable run (typed Pydantic state, per-node timing, bounded retries and wall-clock timeouts, degraded-mode handling, human-review checkpoint), versioned `/api/v1/workflow` endpoint pair |
+| **7 — Auth & RBAC** | Server-side session auth (`scrypt` hashes, HMAC-signed HttpOnly cookie), typed role guards (`CitizenUser` / `OfficerUser` / `AdminUser`), upload validation (`app/core/uploads.py`), citizen isolation & officer API |
+| **8 — React Portal Foundation** | React 19 + TypeScript + Vite 8 + Tailwind 4 frontend (`/app`, `/officer`), self-registration, session cookie login, Recharts analytics, Leaflet location picker, API client & Vitest suite |
+| **9 — Complete Integration & Admin Plane** | Full Citizen lifecycle (`title`, search/status filters, DB-backed `/api/citizen/stats`, clarification replies, disk evidence storage + SHA-256 + image previews + post-submit uploads, resolution satisfaction feedback); Officer lifecycle transitions, manual routing override + officer assignment, evidence review, escalation requests & full queue filters/sorting; Dedicated Admin portal (`/admin`: overview, user/role management with last-admin guard, department CRUD, officer capacity, SLA guideline configuration, escalation execution, agent logs & sanitized system health) |
 
 | Area | What exists now |
 |---|---|
@@ -58,12 +58,13 @@ human officer in the loop for every consequential decision.
 | Authentication | Stateless, HMAC-SHA256-signed **HttpOnly session cookie** + `hashlib.scrypt` password hashes (`app/core/security.py`); `/api/auth/login`, `/logout`, `/me`, `/demo-accounts` (`app/api/auth.py`) |
 | Authorisation | Typed FastAPI role guards re-resolved from the database on every request — `CurrentUser`, `AuthenticatedUser`, `CitizenUser`, `OfficerUser`, `AdminUser` (`app/api/deps.py`) |
 | Upload validation | Size, declared-vs-sniffed MIME, magic-byte and OpenCV-decode checks before an image reaches the evidence agent (`app/core/uploads.py`) |
-| Citizen portal | Submit English/Tamil complaints with optional evidence, list and track **only your own** complaints (`app/api/citizens.py`) |
-| Officer dashboard | Read-only list, review queue, department directory, full complaint detail (stored agent results, duplicate matches, evidence, assignments, audit trail) and an audit endpoint (`app/api/officers.py`) |
-| API | `POST /api/agents/intake`, `POST /api/agents/classify`, `POST /api/agents/analyze-complaint` (`app/api/agents.py`); `POST /api/duplicates/analyze`, `GET /api/complaints/{id}/duplicates`, `POST /api/complaints/{id}/duplicates/review` (`app/api/duplicates.py`); `POST /api/evidence/analyze` (`app/api/evidence.py`); `POST /api/routing/recommend`, `GET /api/complaints/{id}/routing`, `POST /api/complaints/{id}/routing/decision`, `POST /api/resolution/recommend` (`app/api/routing.py`); `POST /api/v1/workflow/run`, `POST /api/v1/workflow/{id}/resume` (`app/api/workflow.py`); `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/auth/demo-accounts` (`app/api/auth.py`); `POST\|GET /api/citizen/complaints`, `GET /api/citizen/complaints/{ref}` (`app/api/citizens.py`); `GET /api/officer/complaints`, `/review-queue`, `/departments`, `/{id}`, `/{id}/audit` (`app/api/officers.py`) |
+| Citizen portal | Submit English/Tamil complaints (`title`, text, location, validated disk-persisted photos), DB stats (`/stats`), filterable listing, post-submit uploads, clarification replies (`/clarify`), satisfaction feedback (`/feedback`) (`app/api/citizens.py`) |
+| Officer dashboard | Filterable/sortable queue, department & active officer directory, detail + audit trail, lifecycle status updates (`/status`), evidence verification (`/evidence/{id}`), manual routing assignment/override (`/routing/decision`), escalations (`/escalations`) (`app/api/officers.py`, `routing.py`) |
+| Admin control plane | Platform KPIs, user/role/activation management, department & officer capacity management, prototype SLA guideline config, escalation oversight, agent execution logs & sanitized system health (`app/api/admin.py`, `frontend/src/pages/admin/`) |
+| API | `auth.py`, `citizens.py`, `officers.py`, `admin.py`, `agents.py`, `duplicates.py`, `evidence.py` (incl. authorized `/api/evidence/{id}/file`), `routing.py`, `workflow.py` |
 | Agent CLI | `python agents/intake_agent.py`, `python agents/classification_agent.py` |
 | Ollama integration | Health probe, model discovery, model verification, LangChain chat-model factory, live smoke test (`app/services/ollama_service.py`) |
-| Tests | **262 tests** across 12 files (`tests/`) with a shared `conftest.py`, service-gated so they skip cleanly when PostgreSQL or Ollama is absent |
+| Tests | **286 backend tests** across `tests/` (`280` unit/DB/API + `6` live Ollama tests) and **28 frontend Vitest specs** (`frontend/src/test/`) |
 
 Nothing in the project fabricates model output. If Ollama or the model is
 missing, the agents degrade to deterministic extraction (`degraded=True`)
@@ -693,20 +694,22 @@ this pin.
 
 ```
 CivicBridge-AI/
-├── frontend/                     # React + Vite + Tailwind (Phase 8/9)
+├── frontend/                     # React 19 + TypeScript + Vite 8 + Tailwind 4 (`/app`, `/officer`, `/admin`)
 ├── backend/
 │   ├── app/
 │   │   ├── agents/               # Phases 3-6 - intake, classification, duplicate, evidence, routing, resolution, pipeline, persistence + workflow (LangGraph)
-│   │   ├── api/                  # FastAPI routers (agents.py, duplicates.py, evidence.py, routing.py, workflow.py, auth.py, citizens.py, officers.py, deps.py)
+│   │   ├── api/                  # FastAPI routers (admin.py, agents.py, auth.py, citizens.py, deps.py, duplicates.py, evidence.py, officers.py, routing.py, workflow.py)
 │   │   ├── core/
 │   │   │   ├── config.py         # Pydantic Settings from environment
+│   │   │   ├── lifecycle.py      # Phase 9 - complaint status transition matrix
+│   │   │   ├── logging.py        # Central logging setup
 │   │   │   ├── security.py       # Phase 7 - scrypt hashing + signed session tokens
-│   │   │   ├── uploads.py        # Phase 7 - evidence upload validation
-│   │   │   └── logging.py        # Central logging setup
+│   │   │   ├── storage.py        # Phase 9 - safe UUID disk evidence storage & path guard
+│   │   │   └── uploads.py        # Phase 7 - evidence upload validation
 │   │   ├── database/
 │   │   │   └── session.py        # Engine, session factory, connectivity probe
 │   │   ├── datasets/             # Phase 2 - generator, reference data, seeding, report
-│   │   ├── models/               # Phase 2 - SQLAlchemy models for the 10 tables
+│   │   ├── models/               # SQLAlchemy models across 11 tables (incl. complaint_feedback)
 │   │   ├── schemas/              # Pydantic schemas (agent results in Phases 3-5, workflow state in Phase 6)
 │   │   ├── services/
 │   │   │   └── ollama_service.py # Ollama health, model verification, LLM calls
@@ -738,7 +741,9 @@ CivicBridge-AI/
 │   ├── test_phase5_routing_agent.py
 │   ├── test_phase5_api_integration.py
 │   ├── test_phase6_workflow.py
-│   └── test_phase7_auth.py
+│   ├── test_phase7_auth.py
+│   ├── test_phase8_api.py
+│   └── test_phase9_workflows.py
 ├── docs/
 ├── docker-compose.yml
 ├── .env.example
@@ -901,8 +906,10 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 * `GET /` → application metadata
 * `GET /health` → PostgreSQL + Ollama + model availability
 * `POST /api/auth/login` · `/logout` · `GET /api/auth/me` · `GET /api/auth/demo-accounts` → session sign-in and the caller's profile
-* `POST /api/citizen/complaints` · `GET /api/citizen/complaints` · `GET /api/citizen/complaints/{ref}` → the citizen portal (CitizenUser)
-* `GET /api/officer/complaints` · `/review-queue` · `/departments` · `/{id}` · `/{id}/audit` → the read-only officer dashboard (OfficerUser)
+* `POST /api/citizen/complaints` · `GET /api/citizen/stats` · `GET /api/citizen/complaints` · `GET /api/citizen/complaints/{ref}` · `POST /api/citizen/complaints/{ref}/clarify` · `POST /api/citizen/complaints/{ref}/evidence` · `POST /api/citizen/complaints/{ref}/feedback` → the citizen portal (CitizenUser)
+* `GET /api/officer/complaints` · `/review-queue` · `/departments` · `/analytics` · `/{id}` · `/{id}/audit` · `POST /api/officer/complaints/{id}/status` · `PATCH /api/officer/complaints/{id}/evidence/{eid}` · `GET|POST /api/officer/complaints/{id}/escalations` → the officer dashboard (OfficerUser)
+* `GET /api/admin/overview` · `/users` · `/departments` · `/officers` · `/guidelines` · `/escalations` · `/agent-logs` · `/system-health` → the administrator control plane (AdminUser)
+* `GET /api/evidence/{evidence_id}/file` → authorized evidence image preview/download (owning CitizenUser or OfficerUser)
 * `POST /api/agents/intake` · `/classify` · `/analyze-complaint` → the intake + classification agents (AuthenticatedUser)
 * `POST /api/duplicates/analyze` → potential duplicate matches for an inline or stored complaint
 * `GET /api/complaints/{complaint_id}/duplicates` → paginated potential matches for a stored complaint
@@ -943,6 +950,9 @@ python -m pytest ../tests/test_phase4_api_integration.py -v   # Phase 4 API + re
 python -m pytest ../tests/test_phase5_api_integration.py -v   # Phase 5 API + routing-decision workflow
 python -m pytest ../tests/test_phase6_workflow.py -v          # Phase 6 orchestration workflow
 python -m pytest ../tests/test_phase7_auth.py -v              # Phase 7 auth, RBAC + the portals
+python -m pytest ../tests/test_phase8_api.py -v               # Phase 8 registration + analytics
+python -m pytest ../tests/test_phase9_workflows.py -v         # Phase 9 lifecycle, evidence, clarify, feedback & admin RBAC
+cd ../frontend && npm test && npm run build                   # Frontend Vitest, TypeScript & Vite build
 ```
 
 Integration tests skip automatically (`SKIP`) when PostgreSQL or Ollama is
@@ -1034,7 +1044,6 @@ python -m ruff format --check app ../tests ../agents
 | `ORCHESTRATION_TOTAL_TIMEOUT_SECONDS` | `900` | Upper bound on the whole run, checked between nodes |
 | `ORCHESTRATION_CHECKPOINTING_ENABLED` | `true` | Compile the graph with the in-process checkpointer (enables resume) |
 | `ORCHESTRATION_INTERRUPT_FOR_REVIEW` | `false` | Default for whether the human-review checkpoint pauses (opt in per request) |
-| `AUTH_ENABLED` | `true` | Enforce server-side session authentication and role guards |
 | `SESSION_SECRET_KEY` | `civicbridge-prototype-session-key-change-me` | HMAC key for the signed session cookie — **set a long random value in any real deployment** |
 | `SESSION_COOKIE_NAME` | `civicbridge_session` | Name of the HttpOnly session cookie |
 | `SESSION_TTL_SECONDS` | `28800` | Session lifetime (8 hours) |
@@ -1045,6 +1054,7 @@ python -m ruff format --check app ../tests ../agents
 | `AUTH_ADMIN_PASSWORD` | `admin-demo-password` | Known demo password for the synthetic administrator account |
 | `MAX_UPLOAD_BYTES` | `8388608` | Hard ceiling on one uploaded evidence image (8 MiB) |
 | `ALLOWED_UPLOAD_TYPES` | `image/jpeg,image/png,image/webp` | Image types accepted; the declared type must also match the bytes |
+| `EVIDENCE_UPLOAD_DIR` | `uploads` | Directory (relative to `backend/` or absolute) storing validated evidence images |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Explicit browser origins allowed to send credentialed requests — never `*` |
 
 ---
@@ -1083,9 +1093,9 @@ python -m ruff format --check app ../tests ../agents
 | 5 | ✅ Department Routing + Resolution Recommendation agents, their FastAPI endpoints and the officer assignment-approval workflow |
 | 6 | ✅ LangGraph orchestration, checkpointing, human-in-the-loop approval |
 | 7 | ✅ FastAPI integration — server-side session auth, role-based authorisation, the citizen portal and the read-only officer dashboard |
-| 8 | React citizen portal |
-| 9 | Government officer dashboard |
-| 10 | Analytics, GIS, evaluation metrics, Docker deployment |
+| 8 | ✅ React Citizen Portal + Officer Dashboard foundation (`/app`, `/officer`), self-registration, Recharts analytics & Leaflet location picker |
+| 9 | ✅ Complete lifecycle integration, safe evidence storage/previews, manual routing override, clarification/feedback, & Admin Control Plane (`/admin`) |
+| 10 | Full GIS hotspot heatmaps, multi-experiment evaluation & containerised production deployment |
 
 ---
 

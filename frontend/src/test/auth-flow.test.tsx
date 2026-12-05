@@ -28,7 +28,15 @@ vi.mock('@/api', async (importOriginal) => {
       logout: vi.fn(),
       demoAccounts: vi.fn().mockResolvedValue([]),
     },
-    citizenApi: { submit: vi.fn(), listMine: vi.fn(), getMine: vi.fn() },
+    citizenApi: {
+      submit: vi.fn(),
+      stats: vi.fn(),
+      listMine: vi.fn(),
+      getMine: vi.fn(),
+      submitClarification: vi.fn(),
+      uploadEvidence: vi.fn(),
+      submitFeedback: vi.fn(),
+    },
     officerApi: {
       listComplaints: vi.fn(),
       reviewQueue: vi.fn(),
@@ -37,14 +45,37 @@ vi.mock('@/api', async (importOriginal) => {
       complaintDetail: vi.fn(),
       auditTrail: vi.fn(),
       duplicateMatches: vi.fn(),
+      updateStatus: vi.fn(),
+      reviewEvidence: vi.fn(),
+      listEscalations: vi.fn(),
+      createEscalation: vi.fn(),
+    },
+    adminApi: {
+      overview: vi.fn(),
+      listUsers: vi.fn(),
+      createUser: vi.fn(),
+      updateUser: vi.fn(),
+      listDepartments: vi.fn(),
+      createDepartment: vi.fn(),
+      updateDepartment: vi.fn(),
+      listOfficers: vi.fn(),
+      createOfficer: vi.fn(),
+      updateOfficer: vi.fn(),
+      listGuidelines: vi.fn(),
+      createGuideline: vi.fn(),
+      updateGuideline: vi.fn(),
+      listEscalations: vi.fn(),
+      decideEscalation: vi.fn(),
+      listAgentLogs: vi.fn(),
+      systemHealth: vi.fn(),
     },
     decisionApi: { reviewDuplicate: vi.fn(), decideRouting: vi.fn() },
   }
 })
 
-import { ApiError, authApi, citizenApi, officerApi } from '@/api'
+import { ApiError, adminApi, authApi, citizenApi, officerApi } from '@/api'
 import App from '@/App'
-import type { OfficerAnalytics, UserProfile } from '@/types'
+import type { AdminOverviewResponse, OfficerAnalytics, UserProfile } from '@/types'
 
 const CITIZEN: UserProfile = {
   id: '11111111-1111-1111-1111-111111111111',
@@ -62,6 +93,36 @@ const OFFICER: UserProfile = {
   role: 'officer',
   preferred_language: 'en',
   is_active: true,
+}
+
+const ADMIN: UserProfile = {
+  id: '99999999-9999-9999-9999-999999999999',
+  email: 'admin@example.test',
+  full_name: 'Admin Three',
+  role: 'admin',
+  preferred_language: 'en',
+  is_active: true,
+}
+
+const ADMIN_OVERVIEW: AdminOverviewResponse = {
+  generated_at: '2026-01-01T00:00:00Z',
+  total_users: 10,
+  active_users: 10,
+  total_citizens: 6,
+  total_officers: 3,
+  total_admins: 1,
+  total_departments: 4,
+  active_departments: 4,
+  total_complaints: 5,
+  open_complaints: 3,
+  sla_breached_complaints: 0,
+  pending_escalations: 0,
+  active_guidelines: 4,
+  total_feedback: 1,
+  average_feedback_rating: 5,
+  complaints_by_status: { submitted: 3 },
+  complaints_by_category: { waste_management: 5 },
+  provenance: 'Prototype data.',
 }
 
 const EMPTY_PAGE = {
@@ -100,6 +161,15 @@ function anonymousSession() {
 
 function citizenSession() {
   vi.mocked(authApi.me).mockResolvedValue(CITIZEN)
+  vi.mocked(citizenApi.stats).mockResolvedValue({
+    total: 0,
+    open_count: 0,
+    awaiting_clarification: 0,
+    resolved_count: 0,
+    closed_count: 0,
+    rejected_or_duplicate: 0,
+    status_breakdown: {},
+  })
   vi.mocked(citizenApi.listMine).mockResolvedValue(EMPTY_PAGE)
 }
 
@@ -107,6 +177,11 @@ function officerSession() {
   vi.mocked(authApi.me).mockResolvedValue(OFFICER)
   vi.mocked(officerApi.analytics).mockResolvedValue(ANALYTICS)
   vi.mocked(officerApi.reviewQueue).mockResolvedValue(EMPTY_PAGE)
+}
+
+function adminSession() {
+  vi.mocked(authApi.me).mockResolvedValue(ADMIN)
+  vi.mocked(adminApi.overview).mockResolvedValue(ADMIN_OVERVIEW)
 }
 
 beforeEach(() => {
@@ -214,6 +289,30 @@ describe('a signed-in officer', () => {
     render(<App />)
 
     await waitFor(() => expect(window.location.pathname).toBe('/officer'))
+  })
+
+  it('cannot open the admin dashboard', async () => {
+    officerSession()
+    window.history.pushState({}, '', '/admin')
+
+    render(<App />)
+
+    await waitFor(() => expect(window.location.pathname).toBe('/officer'))
+    expect(vi.mocked(adminApi.overview)).not.toHaveBeenCalled()
+  })
+})
+
+describe('a signed-in administrator', () => {
+  it('lands on the admin control plane', async () => {
+    adminSession()
+    window.history.pushState({}, '', '/admin')
+
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { name: 'Platform overview' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('navigation', { name: /Admin control plane sections/i }),
+    ).toBeInTheDocument()
   })
 })
 

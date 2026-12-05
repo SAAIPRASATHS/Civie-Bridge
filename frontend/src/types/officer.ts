@@ -8,6 +8,8 @@ import type {
   ComplaintLanguage,
   ComplaintPriority,
   ComplaintStatus,
+  EscalationStatus,
+  EscalationTrigger,
   EvidenceVerificationStatus,
   Page,
 } from './common'
@@ -23,6 +25,7 @@ import type {
 export interface OfficerComplaintSummary {
   complaint_id: string
   reference_id: string
+  title: string | null
   status: ComplaintStatus
   pending_human_review: boolean
 
@@ -65,8 +68,10 @@ export interface OfficerCitizenAccount {
 export interface OfficerEvidenceItem {
   evidence_id: string
   file_name: string
+  evidence_kind: string
   mime_type: string | null
   file_size_bytes: number | null
+  sha256_digest: string | null
   caption: string | null
 
   verification_status: EvidenceVerificationStatus
@@ -75,9 +80,20 @@ export interface OfficerEvidenceItem {
   verification_notes: string | null
   agent_explanation: string | null
   analysis_model: string | null
+  reviewed_by_user_id: string | null
   uploaded_at: string | null
+  file_available: boolean
+  download_url: string | null
 
   analysis: EvidenceAnalysisResult | null
+}
+
+export interface OfficerFeedbackItem {
+  feedback_id: string
+  rating: number
+  comment: string | null
+  would_reopen: boolean
+  submitted_at: string
 }
 
 export interface OfficerAssignmentItem {
@@ -141,6 +157,13 @@ export interface OfficerComplaintDetail {
 
   original_text: string
   normalized_text: string | null
+  clarification_question: string | null
+  clarification_response: string | null
+  clarification_responded_at: string | null
+  resolution_notes: string | null
+  resolved_at: string | null
+  closed_at: string | null
+  feedback: OfficerFeedbackItem | null
 
   intake: IntakeResult | null
   classification: ClassificationResult | null
@@ -168,6 +191,17 @@ export interface OfficerAuditTrail {
   agent_steps: OfficerAgentStep[]
 }
 
+export interface OfficerDirectorySummary {
+  officer_id: string
+  user_id: string
+  full_name: string
+  employee_code: string
+  designation: string | null
+  is_available: boolean
+  active_load: number
+  max_active_cases: number
+}
+
 export interface DepartmentDirectoryItem {
   department_id: string
   code: string
@@ -176,6 +210,68 @@ export interface DepartmentDirectoryItem {
   jurisdiction: string | null
   is_active: boolean
   is_prototype_data: boolean
+  officers: OfficerDirectorySummary[]
+}
+
+export interface OfficerStatusUpdateRequest {
+  target_status: ComplaintStatus
+  reason: string
+  notes?: string | null
+  clarification_question?: string | null
+  resolution_notes?: string | null
+  resolution_evidence?: {
+    file_name: string
+    content_base64: string
+    content_type?: string | null
+  } | null
+}
+
+export interface OfficerStatusUpdateResponse {
+  complaint_id: string
+  reference_id: string
+  previous_status: ComplaintStatus
+  status: ComplaintStatus
+  resolved_at: string | null
+  closed_at: string | null
+  history_id: string
+  resolution_evidence_id: string | null
+  message: string
+}
+
+export interface OfficerEvidenceReviewRequest {
+  verification_status: EvidenceVerificationStatus
+  requires_manual_review?: boolean | null
+  verification_notes?: string | null
+}
+
+export interface OfficerEscalationCreateRequest {
+  trigger?: EscalationTrigger
+  level?: number
+  reason: string
+  recommended_action?: string | null
+  escalated_to_department_code?: string | null
+}
+
+export interface OfficerEscalationItem {
+  escalation_id: string
+  complaint_id: string
+  level: number
+  trigger: EscalationTrigger
+  status: EscalationStatus
+  reason: string
+  recommended_action: string | null
+  escalated_from_department_code: string | null
+  escalated_to_department_code: string | null
+  approved_by_user_id: string | null
+  rejection_reason: string | null
+  escalated_at: string
+  approved_at: string | null
+  executed_at: string | null
+}
+
+export interface OfficerEscalationPage {
+  total: number
+  items: OfficerEscalationItem[]
 }
 
 export interface DepartmentDirectoryPage {
@@ -224,6 +320,10 @@ export interface OfficerComplaintFilters {
   language?: ComplaintLanguage
   pending_review_only?: boolean
   search?: string
+  date_from?: string
+  date_to?: string
+  sort_by?: 'reported_at' | 'submitted_at' | 'priority' | 'sla_due_at' | 'status'
+  sort_dir?: 'asc' | 'desc'
   limit?: number
   offset?: number
 }

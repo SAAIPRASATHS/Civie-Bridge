@@ -1,9 +1,9 @@
 /**
  * The citizen dashboard.
  *
- * It summarises the citizen's own complaints. The figures are derived from the
- * list endpoint rather than a separate stats call, so what the cards say is
- * always consistent with the table below them.
+ * Metrics come directly from the PostgreSQL-backed `/api/citizen/stats`
+ * endpoint so counts are accurate regardless of pagination, while the recent
+ * list loads the newest five complaints.
  */
 
 import { CircleCheckBig, ClipboardList, Info, Plus, Send } from 'lucide-react'
@@ -34,29 +34,22 @@ import {
 } from '@/components/ui/table'
 import { formatDate } from '@/lib/format'
 import { useAsyncData, useDocumentTitle } from '@/lib/hooks'
-import type { ComplaintStatus } from '@/types'
-
-/** Statuses where the citizen is no longer waiting on anybody. */
-const SETTLED: ComplaintStatus[] = ['resolved', 'closed', 'rejected', 'duplicate']
-
-function newestFirst<T extends { submitted_at: string | null }>(items: T[]): T[] {
-  return [...items].sort(
-    (a, b) => new Date(b.submitted_at ?? 0).getTime() - new Date(a.submitted_at ?? 0).getTime(),
-  )
-}
 
 export default function CitizenDashboardPage() {
   useDocumentTitle('Dashboard')
   const navigate = useNavigate()
 
-  const { data, error, isLoading, reload } = useAsyncData(() => citizenApi.listMine(100, 0), [])
+  const statsState = useAsyncData(() => citizenApi.stats(), [])
+  const listState = useAsyncData(() => citizenApi.listMine({ limit: 5, offset: 0 }), [])
 
-  const items = data?.items ?? []
-  const total = data?.total ?? 0
-  const awaiting = items.filter((item) => !SETTLED.includes(item.status)).length
-  const resolved = items.filter((item) => item.status === 'resolved').length
-  const clarifications = items.filter((item) => item.needs_clarification).length
-  const recent = newestFirst(items).slice(0, 5)
+  const error = statsState.error ?? listState.error
+  const reload = () => {
+    statsState.reload()
+    listState.reload()
+  }
+
+  const stats = statsState.data
+  const recent = listState.data?.items ?? []
 
   return (
     <div className="space-y-6">
@@ -79,27 +72,27 @@ export default function CitizenDashboardPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
               label="Total complaints"
-              value={isLoading ? '—' : total}
+              value={statsState.isLoading || !stats ? '—' : stats.total}
               hint="All complaints on your account"
               icon={<ClipboardList className="size-4" />}
             />
             <StatCard
               label="Awaiting officer action"
-              value={isLoading ? '—' : awaiting}
+              value={statsState.isLoading || !stats ? '—' : stats.open_count}
               hint="Still open with the council"
               tone="warning"
               icon={<Send className="size-4" />}
             />
             <StatCard
               label="Resolved"
-              value={isLoading ? '—' : resolved}
-              hint="Marked resolved"
+              value={statsState.isLoading || !stats ? '—' : stats.resolved_count + stats.closed_count}
+              hint="Marked resolved or closed"
               tone="success"
               icon={<CircleCheckBig className="size-4" />}
             />
             <StatCard
               label="Needs clarification"
-              value={isLoading ? '—' : clarifications}
+              value={statsState.isLoading || !stats ? '—' : stats.awaiting_clarification}
               hint="An officer has asked a question"
               tone="info"
               icon={<Info className="size-4" />}
@@ -114,7 +107,7 @@ export default function CitizenDashboardPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="px-0 pb-0">
-              {isLoading ? (
+              {listState.isLoading ? (
                 <TableSkeleton rows={5} />
               ) : recent.length === 0 ? (
                 <EmptyState
@@ -157,6 +150,11 @@ export default function CitizenDashboardPage() {
                             >
                               {item.reference_id}
                             </Link>
+                            {item.title ? (
+                              <span className="mt-0.5 block max-w-xs truncate text-xs text-[var(--muted-foreground)]">
+                                {item.title}
+                              </span>
+                            ) : null}
                           </TableCell>
                           <TableCell>
                             <StatusBadge status={item.status} />

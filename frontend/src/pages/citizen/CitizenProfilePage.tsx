@@ -24,7 +24,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { useAuth } from '@/auth/AuthContext'
+import { useAuth } from '@/auth/useAuth'
 import { useDocumentTitle } from '@/lib/hooks'
 import { languageLabel } from '@/lib/labels'
 

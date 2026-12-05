@@ -7,14 +7,15 @@
  * queue, review one complaint, then read the aggregate picture.
  */
 
-import { BarChart3, ClipboardList, Inbox, LayoutDashboard } from 'lucide-react'
+import { BarChart3, ClipboardList, Inbox, LayoutDashboard, ShieldCheck } from 'lucide-react'
 import { Outlet } from 'react-router-dom'
 
+import { useAuth } from '@/auth/useAuth'
 import { AccountPanel } from '@/components/layout/AccountPanel'
 import { AppShell } from '@/components/layout/AppShell'
 import type { NavItem } from '@/components/layout/AppShell'
 
-const NAV: NavItem[] = [
+const BASE_NAV: NavItem[] = [
   { to: '/officer', label: 'Overview', icon: <LayoutDashboard className="size-4" />, end: true },
   { to: '/officer/complaints', label: 'Complaints', icon: <ClipboardList className="size-4" /> },
   { to: '/officer/queue', label: 'Review queue', icon: <Inbox className="size-4" /> },
@@ -22,8 +23,17 @@ const NAV: NavItem[] = [
 ]
 
 export default function OfficerLayout() {
+  const { user } = useAuth()
+  const nav =
+    user?.role === 'admin'
+      ? [
+          ...BASE_NAV,
+          { to: '/admin', label: 'Admin control plane', icon: <ShieldCheck className="size-4" /> },
+        ]
+      : BASE_NAV
+
   return (
-    <AppShell nav={NAV} surfaceLabel="Officer dashboard" account={<AccountPanel />}>
+    <AppShell nav={nav} surfaceLabel="Officer dashboard" account={<AccountPanel />}>
       <Outlet />
     </AppShell>
   )

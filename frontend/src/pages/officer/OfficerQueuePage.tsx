@@ -1,11 +1,5 @@
 /**
- * The complaint queue.
- *
- * One page serves both entries in the navigation. `/officer/complaints` browses
- * everything with filters; `/officer/queue` is the same table pinned to the
- * pending-review subset. The filter values are the backend's own query
- * parameters - nothing is filtered in the browser, so what a page count says is
- * what the database holds.
+ * The complaint queue with full server-side filters, date range, and sorting.
  */
 
 import { Search, X } from 'lucide-react'
@@ -31,23 +25,25 @@ import {
   TableRow,
   TableWrapper,
 } from '@/components/ui/table'
-import { useAsyncData, useDocumentTitle } from '@/lib/hooks'
 import { formatDate, formatRelative } from '@/lib/format'
-import { categoryLabel, priorityLabel, statusLabel } from '@/lib/labels'
+import { useAsyncData, useDocumentTitle } from '@/lib/hooks'
+import { categoryLabel, languageLabel, priorityLabel, statusLabel } from '@/lib/labels'
 import {
   COMPLAINT_CATEGORIES,
+  COMPLAINT_LANGUAGES,
   COMPLAINT_PRIORITIES,
   COMPLAINT_STATUSES,
 } from '@/types'
-import type { ComplaintCategory, ComplaintPriority, ComplaintStatus, OfficerComplaintFilters } from '@/types'
+import type {
+  ComplaintCategory,
+  ComplaintLanguage,
+  ComplaintPriority,
+  ComplaintStatus,
+  OfficerComplaintFilters,
+} from '@/types'
 
 const PAGE_SIZE = 20
 
-/**
- * Delay applying a keystroke to the query so typing does not issue one request
- * per character. 350 ms is long enough to batch a burst of typing and short
- * enough to feel immediate.
- */
 function useDebounced<T>(value: T, delay = 350): T {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
@@ -66,12 +62,21 @@ export default function OfficerQueuePage({ pendingOnly = false }: { pendingOnly?
   const [status, setStatus] = useState<'' | ComplaintStatus>('')
   const [priority, setPriority] = useState<'' | ComplaintPriority>('')
   const [category, setCategory] = useState<'' | ComplaintCategory>('')
+  const [departmentId, setDepartmentId] = useState('')
+  const [ward, setWard] = useState('')
+  const [language, setLanguage] = useState<'' | ComplaintLanguage>('')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [sortBy, setSortBy] = useState<NonNullable<OfficerComplaintFilters['sort_by']>>('reported_at')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [reviewOnly, setReviewOnly] = useState(pendingOnly)
 
   const debouncedSearch = useDebounced(search)
+  const debouncedWard = useDebounced(ward)
 
-  // Any filter change invalidates the current page: returning to page 3 of a
-  // narrowed result set would otherwise show an empty page.
+  const departmentsState = useAsyncData(() => officerApi.departments(), [])
+  const departments = departmentsState.data?.items ?? []
+
   const changeFilter = (apply: () => void) => {
     apply()
     setOffset(0)
@@ -81,8 +86,15 @@ export default function OfficerQueuePage({ pendingOnly = false }: { pendingOnly?
     status: status ? [status] : undefined,
     priority: priority || undefined,
     category: category || undefined,
+    department_id: departmentId || undefined,
+    ward: debouncedWard.trim() || undefined,
+    language: language || undefined,
     pending_review_only: reviewOnly || undefined,
     search: debouncedSearch.trim() || undefined,
+    date_from: dateFrom ? `${dateFrom}T00:00:00Z` : undefined,
+    date_to: dateTo ? `${dateTo}T23:59:59Z` : undefined,
+    sort_by: sortBy,
+    sort_dir: sortDir,
     limit: PAGE_SIZE,
     offset,
   }
@@ -93,19 +105,44 @@ export default function OfficerQueuePage({ pendingOnly = false }: { pendingOnly?
       status,
       priority,
       category,
+      departmentId,
+      debouncedWard,
+      language,
+      dateFrom,
+      dateTo,
+      sortBy,
+      sortDir,
       reviewOnly,
       debouncedSearch,
       offset,
     ],
   )
 
-  const activeFilters = Boolean(status || priority || category || reviewOnly || search.trim())
+  const activeFilters = Boolean(
+    status ||
+      priority ||
+      category ||
+      departmentId ||
+      ward.trim() ||
+      language ||
+      dateFrom ||
+      dateTo ||
+      reviewOnly !== pendingOnly ||
+      search.trim(),
+  )
 
   const clearFilters = () => {
     setSearch('')
     setStatus('')
     setPriority('')
     setCategory('')
+    setDepartmentId('')
+    setWard('')
+    setLanguage('')
+    setDateFrom('')
+    setDateTo('')
+    setSortBy('reported_at')
+    setSortDir('desc')
     setReviewOnly(pendingOnly)
     setOffset(0)
   }
@@ -118,13 +155,13 @@ export default function OfficerQueuePage({ pendingOnly = false }: { pendingOnly?
         description={
           pendingOnly
             ? 'Every complaint that does not yet carry an officer decision.'
-            : 'All stored complaints. Filter by status, priority, category or text to find the one you need.'
+            : 'All stored complaints. Filter by status, department, ward, language, date or keyword.'
         }
       />
 
       <Card>
-        <CardContent className="grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="space-y-1.5 sm:col-span-2 xl:col-span-1">
+        <CardContent className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5">
             <Label htmlFor="queue-search">Search</Label>
             <div className="relative">
               <Search
@@ -135,7 +172,7 @@ export default function OfficerQueuePage({ pendingOnly = false }: { pendingOnly?
                 id="queue-search"
                 value={search}
                 className="pl-9"
-                placeholder="Reference id or location"
+                placeholder="Ref, title, description, location"
                 onChange={(event) => changeFilter(() => setSearch(event.target.value))}
               />
             </div>
@@ -195,7 +232,105 @@ export default function OfficerQueuePage({ pendingOnly = false }: { pendingOnly?
             </Select>
           </div>
 
-          <div className="flex items-end gap-3 sm:col-span-2 xl:col-span-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="queue-department">Assigned department</Label>
+            <Select
+              id="queue-department"
+              value={departmentId}
+              onChange={(event) => changeFilter(() => setDepartmentId(event.target.value))}
+            >
+              <option value="">Any department</option>
+              {departments.map((dept) => (
+                <option key={dept.department_id} value={dept.department_id}>
+                  {dept.code} — {dept.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="queue-ward">Ward</Label>
+            <Input
+              id="queue-ward"
+              value={ward}
+              placeholder="e.g. Ward 10"
+              onChange={(event) => changeFilter(() => setWard(event.target.value))}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="queue-language">Language</Label>
+            <Select
+              id="queue-language"
+              value={language}
+              onChange={(event) =>
+                changeFilter(() => setLanguage(event.target.value as '' | ComplaintLanguage))
+              }
+            >
+              <option value="">Any language</option>
+              {COMPLAINT_LANGUAGES.map((code) => (
+                <option key={code} value={code}>
+                  {languageLabel(code)}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="queue-sort">Sort by</Label>
+              <Select
+                id="queue-sort"
+                value={sortBy}
+                onChange={(event) =>
+                  changeFilter(() =>
+                    setSortBy(event.target.value as NonNullable<OfficerComplaintFilters['sort_by']>),
+                  )
+                }
+              >
+                <option value="reported_at">Reported date</option>
+                <option value="submitted_at">Submitted date</option>
+                <option value="priority">Priority</option>
+                <option value="sla_due_at">SLA deadline</option>
+                <option value="status">Status</option>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="queue-dir">Order</Label>
+              <Select
+                id="queue-dir"
+                value={sortDir}
+                onChange={(event) =>
+                  changeFilter(() => setSortDir(event.target.value as 'asc' | 'desc'))
+                }
+              >
+                <option value="desc">Descending</option>
+                <option value="asc">Ascending</option>
+              </Select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="queue-from">From date</Label>
+            <Input
+              id="queue-from"
+              type="date"
+              value={dateFrom}
+              onChange={(event) => changeFilter(() => setDateFrom(event.target.value))}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="queue-to">To date</Label>
+            <Input
+              id="queue-to"
+              type="date"
+              value={dateTo}
+              onChange={(event) => changeFilter(() => setDateTo(event.target.value))}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-2 lg:self-end">
             {pendingOnly ? null : (
               <label className="flex cursor-pointer items-center gap-2 text-sm">
                 <input
@@ -272,6 +407,11 @@ export default function OfficerQueuePage({ pendingOnly = false }: { pendingOnly?
                       >
                         {item.reference_id}
                       </Link>
+                      {item.title ? (
+                        <span className="mt-0.5 block max-w-xs truncate text-xs text-[var(--muted-foreground)]">
+                          {item.title}
+                        </span>
+                      ) : null}
                       {item.needs_clarification ? (
                         <span className="mt-1 block text-xs text-[var(--warning)]">
                           Clarification requested

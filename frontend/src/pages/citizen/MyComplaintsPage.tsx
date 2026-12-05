@@ -1,12 +1,9 @@
 /**
- * The citizen's complaint list.
- *
- * The table is server-paged, so the offset is the only state the page owns and
- * every page of results is fetched fresh rather than cached in a store.
+ * The citizen's complaint list with server-side status and keyword filters.
  */
 
-import { ClipboardList, Send } from 'lucide-react'
-import { useState } from 'react'
+import { ClipboardList, Search, Send, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { citizenApi } from '@/api'
@@ -21,7 +18,8 @@ import { PageHeader } from '@/components/common/PageHeader'
 import { Pagination } from '@/components/common/Pagination'
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/common/states'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
+import { Input, Label, Select } from '@/components/ui/field'
 import {
   Table,
   TableBody,
@@ -33,6 +31,9 @@ import {
 } from '@/components/ui/table'
 import { formatDateTime, formatRelative } from '@/lib/format'
 import { useAsyncData, useDocumentTitle } from '@/lib/hooks'
+import { statusLabel } from '@/lib/labels'
+import { COMPLAINT_STATUSES } from '@/types'
+import type { ComplaintStatus } from '@/types'
 
 const LIMIT = 20
 
@@ -40,19 +41,41 @@ export default function MyComplaintsPage() {
   useDocumentTitle('My complaints')
   const navigate = useNavigate()
   const [offset, setOffset] = useState(0)
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'' | ComplaintStatus>('')
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300)
+    return () => clearTimeout(timer)
+  }, [search])
 
   const { data, error, isLoading, reload } = useAsyncData(
-    () => citizenApi.listMine(LIMIT, offset),
-    [offset],
+    () =>
+      citizenApi.listMine({
+        limit: LIMIT,
+        offset,
+        status: statusFilter || undefined,
+        search: debouncedSearch.trim() || undefined,
+      }),
+    [offset, statusFilter, debouncedSearch],
   )
 
   const items = data?.items ?? []
+  const hasFilters = Boolean(statusFilter || search.trim())
+
+  const clearFilters = () => {
+    setSearch('')
+    setDebouncedSearch('')
+    setStatusFilter('')
+    setOffset(0)
+  }
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="My complaints"
-        description="Every complaint you have submitted, newest first. Open one to see its status timeline and your original words."
+        description="Every complaint you have submitted, newest first. Filter by status or keyword, and open a record to respond or attach photos."
         actions={
           <Button asChild>
             <Link to="/app/submit">
@@ -61,6 +84,55 @@ export default function MyComplaintsPage() {
           </Button>
         }
       />
+
+      <Card>
+        <CardContent className="grid gap-4 p-4 sm:grid-cols-[1fr_14rem_auto] sm:items-end">
+          <div className="space-y-1.5">
+            <Label htmlFor="citizen-search">Search</Label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-foreground)]"
+                aria-hidden
+              />
+              <Input
+                id="citizen-search"
+                value={search}
+                className="pl-9"
+                placeholder="Reference, title, description, or ward"
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  setOffset(0)
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="citizen-status">Status</Label>
+            <Select
+              id="citizen-status"
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value as '' | ComplaintStatus)
+                setOffset(0)
+              }}
+            >
+              <option value="">All statuses</option>
+              {COMPLAINT_STATUSES.map((value) => (
+                <option key={value} value={value}>
+                  {statusLabel(value)}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          {hasFilters ? (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              <X className="size-4" /> Clear
+            </Button>
+          ) : null}
+        </CardContent>
+      </Card>
 
       {isLoading ? (
         <TableWrapper>
@@ -71,15 +143,25 @@ export default function MyComplaintsPage() {
       ) : items.length === 0 ? (
         <Card>
           <EmptyState
-            title="You have not submitted any complaints"
-            description="When you submit a complaint it will appear here with its reference number and current status."
+            title={hasFilters ? 'No complaints match your filters' : 'You have not submitted any complaints'}
+            description={
+              hasFilters
+                ? 'Try clearing the search or choosing a different status filter.'
+                : 'When you submit a complaint it will appear here with its reference number and current status.'
+            }
             icon={<ClipboardList className="size-5" />}
             action={
-              <Button asChild>
-                <Link to="/app/submit">
-                  <Send className="size-4" /> Submit a complaint
-                </Link>
-              </Button>
+              hasFilters ? (
+                <Button variant="outline" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : (
+                <Button asChild>
+                  <Link to="/app/submit">
+                    <Send className="size-4" /> Submit a complaint
+                  </Link>
+                </Button>
+              )
             }
           />
         </Card>
@@ -91,6 +173,7 @@ export default function MyComplaintsPage() {
                 <TableHeaderCell>Reference</TableHeaderCell>
                 <TableHeaderCell>Status</TableHeaderCell>
                 <TableHeaderCell>Category</TableHeaderCell>
+                <TableHeaderCell>Department</TableHeaderCell>
                 <TableHeaderCell>Priority</TableHeaderCell>
                 <TableHeaderCell>Language</TableHeaderCell>
                 <TableHeaderCell>Ward</TableHeaderCell>
@@ -112,12 +195,20 @@ export default function MyComplaintsPage() {
                     >
                       {item.reference_id}
                     </Link>
+                    {item.title ? (
+                      <span className="mt-0.5 block max-w-xs truncate text-xs text-[var(--muted-foreground)]">
+                        {item.title}
+                      </span>
+                    ) : null}
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={item.status} />
                   </TableCell>
                   <TableCell>
                     <CategoryBadge category={item.category} />
+                  </TableCell>
+                  <TableCell>
+                    <Value>{item.department_name ?? item.department_code}</Value>
                   </TableCell>
                   <TableCell>
                     <PriorityBadge priority={item.priority} />

@@ -1,5 +1,5 @@
 import { Menu, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 
@@ -36,13 +36,9 @@ export function AppShell({
   account?: ReactNode
   footer?: ReactNode
 }) {
-  const [drawerOpen, setDrawerOpen] = useState(false)
   const location = useLocation()
-
-  // Close the mobile drawer whenever the route changes.
-  useEffect(() => {
-    setDrawerOpen(false)
-  }, [location.pathname])
+  const [openForPath, setOpenForPath] = useState<string | null>(null)
+  const drawerOpen = openForPath === location.pathname
 
   return (
     <div className="min-h-dvh bg-[var(--background)] lg:grid lg:grid-cols-[16rem_1fr]">
@@ -54,7 +50,9 @@ export function AppShell({
           size="icon"
           aria-label={drawerOpen ? 'Close navigation' : 'Open navigation'}
           aria-expanded={drawerOpen}
-          onClick={() => setDrawerOpen((open) => !open)}
+          onClick={() =>
+            setOpenForPath((current) => (current === location.pathname ? null : location.pathname))
+          }
         >
           {drawerOpen ? <X className="size-4" /> : <Menu className="size-4" />}
         </Button>
@@ -104,7 +102,7 @@ export function AppShell({
           type="button"
           aria-label="Close navigation"
           className="fixed inset-0 top-[57px] z-30 bg-[#0f172a]/30 lg:hidden"
-          onClick={() => setDrawerOpen(false)}
+          onClick={() => setOpenForPath(null)}
         />
       ) : null}
 

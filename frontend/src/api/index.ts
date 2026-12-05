@@ -8,6 +8,7 @@ export { API_BASE_URL, apiClient, setUnauthorizedHandler } from './client'
 export { ApiError, toApiError } from './errors'
 export type { ApiErrorKind, FieldErrors } from './errors'
 
+export { adminApi } from './admin'
 export { authApi } from './auth'
 export { citizenApi } from './citizen'
 export { officerApi } from './officer'

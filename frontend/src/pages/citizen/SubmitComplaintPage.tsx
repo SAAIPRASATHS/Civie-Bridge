@@ -17,8 +17,9 @@ import { toast } from 'sonner'
 import { ApiError, citizenApi } from '@/api'
 import { ClassificationPanel } from '@/components/analysis/ClassificationPanel'
 import { IntakePanel } from '@/components/analysis/IntakePanel'
-import { EvidenceUploader, toEvidencePayload } from '@/components/citizen/EvidenceUploader'
-import type { SelectedPhoto } from '@/components/citizen/EvidenceUploader'
+import { EvidenceUploader } from '@/components/citizen/EvidenceUploader'
+import { toEvidencePayload } from '@/lib/evidence'
+import type { SelectedPhoto } from '@/lib/evidence'
 import { AiSuggestionBadge, StatusBadge } from '@/components/common/badges'
 import { AdvisoryNotice } from '@/components/common/AdvisoryNotice'
 import { DescriptionItem, DescriptionList, Value } from '@/components/common/DescriptionList'
@@ -170,6 +171,7 @@ function DuplicateSummary({ candidates }: { candidates: DuplicateCandidate[] }) 
 export default function SubmitComplaintPage() {
   useDocumentTitle('Submit a complaint')
 
+  const [title, setTitle] = useState('')
   const [text, setText] = useState('')
   const [language, setLanguage] = useState<ComplaintLanguage | ''>('')
   const [category, setCategory] = useState<ComplaintCategory | ''>('')
@@ -201,6 +203,7 @@ export default function SubmitComplaintPage() {
     setSubmitting(true)
     try {
       const payload: ComplaintSubmissionRequest = {
+        title: title.trim() || null,
         text,
         language: language || null,
         category: category || null,
@@ -226,6 +229,7 @@ export default function SubmitComplaintPage() {
     // Revoke the preview URLs the uploader created, then clear every field and
     // mint a fresh request id so the next complaint is a distinct submission.
     photos.forEach((photo) => URL.revokeObjectURL(photo.previewUrl))
+    setTitle('')
     setText('')
     setLanguage('')
     setCategory('')
@@ -331,6 +335,19 @@ export default function SubmitComplaintPage() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-5">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="title">Short summary title (optional)</Label>
+                    <Input
+                      id="title"
+                      value={title}
+                      maxLength={200}
+                      placeholder="e.g. Overflowing garbage bin near bus stand"
+                      invalid={Boolean(fieldErrors.title)}
+                      onChange={(event) => setTitle(event.target.value)}
+                    />
+                    <FieldMessage>A brief headline for quick tracking; full details go below.</FieldMessage>
+                  </div>
+
                   <div className="space-y-1.5">
                     <Label htmlFor="text">
                       What is the problem? <span className="text-[var(--destructive)]">*</span>

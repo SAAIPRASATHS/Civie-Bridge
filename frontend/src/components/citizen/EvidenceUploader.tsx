@@ -14,7 +14,7 @@ import { useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { FieldMessage } from '@/components/ui/field'
 import { formatBytes } from '@/lib/format'
-import type { CitizenEvidenceInput } from '@/types'
+import type { SelectedPhoto } from '@/lib/evidence'
 
 /** Mirrors `settings.allowed_upload_types`. */
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
@@ -22,42 +22,6 @@ const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 const MAX_BYTES = 8 * 1024 * 1024
 /** A UI convenience: the backend sets no count limit. */
 const MAX_PHOTOS = 5
-
-export interface SelectedPhoto {
-  id: string
-  file: File
-  previewUrl: string
-}
-
-/** Read one file as the base64 payload the submission endpoint expects. */
-function readAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(new Error(`could not read ${file.name}`))
-    reader.onload = () => {
-      const result = reader.result
-      if (typeof result !== 'string') {
-        reject(new Error(`could not read ${file.name}`))
-        return
-      }
-      // `readAsDataURL` yields "data:<type>;base64,<payload>".
-      const comma = result.indexOf(',')
-      resolve(comma === -1 ? result : result.slice(comma + 1))
-    }
-    reader.readAsDataURL(file)
-  })
-}
-
-/** Build the request payload from the selected photos. */
-export async function toEvidencePayload(photos: SelectedPhoto[]): Promise<CitizenEvidenceInput[]> {
-  return Promise.all(
-    photos.map(async (photo) => ({
-      file_name: photo.file.name,
-      content_base64: await readAsBase64(photo.file),
-      content_type: photo.file.type || null,
-    })),
-  )
-}
 
 function reject(file: File, existing: SelectedPhoto[]): string | null {
   if (existing.length >= MAX_PHOTOS) {

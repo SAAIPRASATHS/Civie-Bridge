@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { RoleBadge } from '@/components/common/badges'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { Button } from '@/components/ui/button'
-import { useAuth } from '@/auth/AuthContext'
+import { useAuth } from '@/auth/useAuth'
 
 /** The signed-in account summary shown at the foot of the sidebar. */
 export function AccountPanel() {

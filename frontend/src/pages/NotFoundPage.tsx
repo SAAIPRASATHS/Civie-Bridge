@@ -10,7 +10,7 @@ import { Link } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { useAuth } from '@/auth/AuthContext'
+import { useAuth } from '@/auth/useAuth'
 import { useDocumentTitle } from '@/lib/hooks'
 import { homePathForRole } from '@/lib/routes'
 

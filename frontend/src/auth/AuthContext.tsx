@@ -9,24 +9,13 @@
  * Nothing here is written to `localStorage` or `sessionStorage`.
  */
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { authApi, setUnauthorizedHandler } from '@/api'
+import { AuthContext } from './authContextDef'
+import type { AuthContextValue, AuthStatus } from './authContextDef'
 import type { LoginRequest, RegisterRequest, UserProfile } from '@/types'
-
-export type AuthStatus = 'loading' | 'authenticated' | 'anonymous'
-
-export interface AuthContextValue {
-  user: UserProfile | null
-  status: AuthStatus
-  isAuthenticated: boolean
-  login: (payload: LoginRequest) => Promise<UserProfile>
-  register: (payload: RegisterRequest) => Promise<UserProfile>
-  logout: () => Promise<void>
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null)
@@ -98,12 +87,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth(): AuthContextValue {
-  const context = useContext(AuthContext)
-  if (context === null) {
-    throw new Error('useAuth must be used within an AuthProvider')
-  }
-  return context
 }

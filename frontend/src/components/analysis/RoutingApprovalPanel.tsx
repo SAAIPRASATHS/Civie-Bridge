@@ -1,23 +1,13 @@
 /**
- * Department routing review: the AI suggestion on one side, the officer's
- * recorded decision on the other.
- *
- * The routing agent proposes a department, but a proposal is not an assignment.
- * The panel shows the recommendation as advisory and puts the only action that
- * changes the complaint - approving or rejecting the routing - behind a
- * confirmation step that records a reason in the audit trail.
+ * Department routing review: the AI suggestion alongside officer approval,
+ * rejection, and manual department/officer assignment override controls.
  */
 
-import { Check, X } from 'lucide-react'
+import { ArrowRightLeft, Check, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Alert } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { FieldMessage, Label, Textarea } from '@/components/ui/field'
-import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { AdvisoryNotice } from '@/components/common/AdvisoryNotice'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { DescriptionItem, DescriptionList, Value } from '@/components/common/DescriptionList'
 import {
   AiSuggestionBadge,
@@ -25,45 +15,98 @@ import {
   AssignmentStatusBadge,
 } from '@/components/common/badges'
 import { EmptyState } from '@/components/common/states'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { FieldMessage, Label, Select, Textarea } from '@/components/ui/field'
 import { formatDateTime, formatPercent } from '@/lib/format'
 import { humanize } from '@/lib/labels'
-import type { OfficerAssignmentItem, ReviewDecision, RoutingRecommendation } from '@/types'
+import type {
+  ComplaintStatus,
+  DepartmentDirectoryItem,
+  OfficerAssignmentItem,
+  RoutingDecision,
+  RoutingDecisionRequest,
+  RoutingRecommendation,
+} from '@/types'
+
+const TERMINAL_NO_ROUTING: ComplaintStatus[] = ['resolved', 'closed', 'rejected', 'duplicate']
 
 export function RoutingApprovalPanel({
   recommendation,
   assignments,
   approvedDepartment,
+  departments = [],
+  complaintStatus,
   onDecide,
   canDecide,
 }: {
   recommendation: RoutingRecommendation | null
   assignments: OfficerAssignmentItem[]
   approvedDepartment: { code: string | null; name: string | null } | null
-  onDecide: (payload: { decision: ReviewDecision; reason: string; notes: string }) => Promise<void>
+  departments?: DepartmentDirectoryItem[]
+  complaintStatus: ComplaintStatus
+  onDecide: (payload: RoutingDecisionRequest) => Promise<void>
   canDecide: boolean
 }) {
-  const [target, setTarget] = useState<ReviewDecision | null>(null)
+  const [target, setTarget] = useState<RoutingDecision | null>(null)
+  const [selectedDeptCode, setSelectedDeptCode] = useState<string>('')
+  const [selectedOfficerId, setSelectedOfficerId] = useState<string>('')
   const [reason, setReason] = useState('')
   const [notes, setNotes] = useState('')
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
 
-  // A routing decision only makes sense when there is a department to route to.
-  const blocked = !canDecide || recommendation?.recommended_department_name == null
+  const isTerminal = TERMINAL_NO_ROUTING.includes(complaintStatus)
+  const hasAiSuggestion = recommendation?.recommended_department_code != null
+  const activeDepartments = departments.filter((d) => d.is_active)
 
-  const openDialog = (decision: ReviewDecision) => {
+  const openDialog = (decision: RoutingDecision) => {
     setTarget(decision)
+    const defaultDept =
+      decision === 'approve'
+        ? (recommendation?.recommended_department_code ?? activeDepartments[0]?.code ?? '')
+        : (approvedDepartment?.code ??
+          recommendation?.recommended_department_code ??
+          activeDepartments[0]?.code ??
+          '')
+    setSelectedDeptCode(defaultDept)
+    setSelectedOfficerId('')
     setReason('')
     setNotes('')
     setFailure(null)
   }
 
+  const chosenDepartment = activeDepartments.find((d) => d.code === selectedDeptCode)
+  const availableOfficers = chosenDepartment?.officers ?? []
+  const isOverride =
+    target === 'reassign' ||
+    (target === 'approve' &&
+      Boolean(selectedDeptCode) &&
+      Boolean(recommendation?.recommended_department_code) &&
+      selectedDeptCode !== recommendation?.recommended_department_code)
+
   const confirm = async () => {
     if (!target) return
+    if (target !== 'reject' && !selectedDeptCode) {
+      setFailure('Select a department before confirming.')
+      return
+    }
+    if ((target === 'reassign' || isOverride) && !reason.trim()) {
+      setFailure('A written reason is required when manually overriding or reassigning.')
+      return
+    }
     setPending(true)
     setFailure(null)
     try {
-      await onDecide({ decision: target, reason, notes })
+      await onDecide({
+        decision: target,
+        department_code: target === 'reject' ? null : selectedDeptCode || null,
+        officer_id: target === 'reject' ? null : selectedOfficerId || null,
+        reason: reason.trim() || null,
+        notes: notes.trim() || null,
+      })
       setTarget(null)
     } catch (problem) {
       setFailure(
@@ -78,12 +121,12 @@ export function RoutingApprovalPanel({
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Department routing</CardTitle>
+          <CardTitle>Department routing & officer assignment</CardTitle>
           {recommendation ? <AiSuggestionBadge /> : null}
         </div>
         <CardDescription>
-          The routing agent's suggested department, and the officer decision - where one exists -
-          that turns it into an assignment.
+          Review the AI recommendation, approve routing with an optional officer, or manually
+          override/reassign the department with a recorded justification.
         </CardDescription>
       </CardHeader>
 
@@ -93,7 +136,7 @@ export function RoutingApprovalPanel({
             <p className="flex flex-wrap items-center gap-2">
               <ApprovedBadge />
               <span>
-                An officer approved routing to{' '}
+                Currently routed to{' '}
                 <span className="font-medium">
                   {approvedDepartment.name ?? approvedDepartment.code ?? 'a department'}
                 </span>
@@ -198,24 +241,46 @@ export function RoutingApprovalPanel({
           </div>
         ) : (
           <Alert tone="info" title="No routing recommendation has been recorded">
-            The routing agent produced no department suggestion for this complaint, so it must be
-            routed manually.
+            The routing agent produced no department suggestion for this complaint, so use manual
+            department assignment below.
           </Alert>
         )}
 
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">
-            <Button variant="success" disabled={blocked} onClick={() => openDialog('approve')}>
-              <Check className="size-4" /> Approve routing
+            {hasAiSuggestion &&
+            complaintStatus !== 'assigned' &&
+            complaintStatus !== 'in_progress' ? (
+              <Button
+                variant="success"
+                disabled={!canDecide || isTerminal}
+                onClick={() => openDialog('approve')}
+              >
+                <Check className="size-4" /> Approve routing
+              </Button>
+            ) : null}
+            <Button
+              variant={hasAiSuggestion ? 'outline' : 'default'}
+              disabled={!canDecide || isTerminal || activeDepartments.length === 0}
+              onClick={() => openDialog('reassign')}
+            >
+              <ArrowRightLeft className="size-4" /> Manual assign / override
             </Button>
-            <Button variant="outline" disabled={blocked} onClick={() => openDialog('reject')}>
-              <X className="size-4" /> Reject
-            </Button>
+            {hasAiSuggestion &&
+            complaintStatus !== 'assigned' &&
+            complaintStatus !== 'in_progress' ? (
+              <Button
+                variant="outline"
+                disabled={!canDecide || isTerminal}
+                onClick={() => openDialog('reject')}
+              >
+                <X className="size-4" /> Reject
+              </Button>
+            ) : null}
           </div>
           {!canDecide ? (
             <p className="text-xs text-[var(--muted-foreground)]">
-              Only an officer can record a routing decision. You can review the recommendation but
-              not act on it.
+              Only an officer can record a routing decision.
             </p>
           ) : null}
         </div>
@@ -227,7 +292,7 @@ export function RoutingApprovalPanel({
           {assignments.length === 0 ? (
             <EmptyState
               title="No routing decision has been recorded"
-              description="No officer has approved or rejected a department for this complaint yet."
+              description="No officer has approved, reassigned, or rejected a department for this complaint yet."
             />
           ) : (
             <ul className="space-y-3">
@@ -261,7 +326,7 @@ export function RoutingApprovalPanel({
                   ) : null}
                   {assignment.approved_at ? (
                     <p className="text-xs text-[var(--muted-foreground)]">
-                      Approved {formatDateTime(assignment.approved_at)}
+                      Recorded {formatDateTime(assignment.approved_at)}
                     </p>
                   ) : null}
                   {assignment.rejection_reason ? (
@@ -287,26 +352,80 @@ export function RoutingApprovalPanel({
         onOpenChange={(open) => {
           if (!open) setTarget(null)
         }}
-        title={target === 'approve' ? 'Approve this routing?' : 'Reject this routing?'}
-        description={
+        title={
           target === 'approve'
-            ? `Approving assigns this complaint to ${
-                recommendation?.recommended_department_name ?? 'the recommended department'
-              }, sets its official department, and writes the decision to the audit trail.`
-            : 'Rejecting leaves the complaint unrouted. The rejection and its reason are still written to the audit trail.'
+            ? 'Approve routing decision?'
+            : target === 'reassign'
+              ? 'Assign or override department?'
+              : 'Reject this routing?'
         }
-        confirmLabel={target === 'approve' ? 'Approve routing' : 'Reject routing'}
-        tone={target === 'approve' ? 'destructive' : 'default'}
+        description={
+          target === 'reject'
+            ? 'Rejecting leaves the complaint unrouted. The rejection and its reason are written to the audit trail.'
+            : 'Assigning records the chosen department and optional officer in complaint_assignments and updates status history.'
+        }
+        confirmLabel={
+          target === 'approve'
+            ? 'Confirm assignment'
+            : target === 'reassign'
+              ? 'Assign / override'
+              : 'Reject routing'
+        }
+        tone={target === 'reject' ? 'destructive' : 'default'}
         onConfirm={confirm}
         pending={pending}
       >
+        {target !== 'reject' ? (
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="routing-dept">Department</Label>
+              <Select
+                id="routing-dept"
+                value={selectedDeptCode}
+                onChange={(event) => {
+                  setSelectedDeptCode(event.target.value)
+                  setSelectedOfficerId('')
+                }}
+              >
+                <option value="">Choose a department</option>
+                {activeDepartments.map((dept) => (
+                  <option key={dept.department_id} value={dept.code}>
+                    {dept.code} — {dept.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            {availableOfficers.length > 0 ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="routing-officer">Assign specific officer (optional)</Label>
+                <Select
+                  id="routing-officer"
+                  value={selectedOfficerId}
+                  onChange={(event) => setSelectedOfficerId(event.target.value)}
+                >
+                  <option value="">Department queue (no individual officer)</option>
+                  {availableOfficers.map((off) => (
+                    <option key={off.officer_id} value={off.officer_id}>
+                      {off.full_name} ({off.employee_code} · load {off.active_load}/
+                      {off.max_active_cases})
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="space-y-1.5">
-          <Label htmlFor="routing-reason">Reason (recorded)</Label>
+          <Label htmlFor="routing-reason">
+            Reason {isOverride ? '(required for manual override)' : '(recorded)'}
+          </Label>
           <Textarea
             id="routing-reason"
             value={reason}
             onChange={(event) => setReason(event.target.value)}
-            placeholder="e.g. This junction is the streets team's jurisdiction"
+            placeholder="e.g. Verified jurisdiction with ward supervisor"
             className="min-h-20"
           />
         </div>

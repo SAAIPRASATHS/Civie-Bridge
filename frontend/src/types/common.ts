@@ -56,6 +56,24 @@ export const ASSIGNMENT_APPROVAL_STATUSES = [
 ] as const
 export type AssignmentApprovalStatus = (typeof ASSIGNMENT_APPROVAL_STATUSES)[number]
 
+export const ESCALATION_STATUSES = [
+  'recommended',
+  'pending_approval',
+  'approved',
+  'rejected',
+  'executed',
+  'cancelled',
+] as const
+export type EscalationStatus = (typeof ESCALATION_STATUSES)[number]
+
+export const ESCALATION_TRIGGERS = [
+  'sla_breach_predicted',
+  'sla_deadline_breached',
+  'repeated_complaint',
+  'manual',
+] as const
+export type EscalationTrigger = (typeof ESCALATION_TRIGGERS)[number]
+
 export const AGENT_NAMES = [
   'intake',
   'classification',

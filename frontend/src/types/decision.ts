@@ -11,6 +11,7 @@ import type { AssignmentApprovalStatus, ComplaintStatus } from './common'
 import type { DuplicateCandidate } from './analysis'
 
 export type ReviewDecision = 'approve' | 'reject'
+export type RoutingDecision = 'approve' | 'reject' | 'reassign'
 
 /**
  * A page of ranked potential duplicate matches for a stored complaint,
@@ -66,7 +67,8 @@ export interface DuplicateReviewResult {
 }
 
 export interface RoutingDecisionRequest {
-  decision: ReviewDecision
+  decision: RoutingDecision
+  department_code?: string | null
   officer_id?: string | null
   reason?: string | null
   notes?: string | null
@@ -75,10 +77,13 @@ export interface RoutingDecisionRequest {
 export interface RoutingDecisionResult {
   complaint_id: string
   reference_id: string
-  decision: ReviewDecision
+  decision: RoutingDecision
   approval_status: AssignmentApprovalStatus
   department_code: string | null
   department_name: string | null
+  officer_id: string | null
+  officer_name: string | null
+  ai_recommended_department_code: string | null
 
   assignment_id: string
   assigned: boolean

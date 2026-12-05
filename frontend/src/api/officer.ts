@@ -9,6 +9,13 @@ import type {
   OfficerComplaintDetail,
   OfficerComplaintFilters,
   OfficerComplaintPage,
+  OfficerEscalationCreateRequest,
+  OfficerEscalationItem,
+  OfficerEscalationPage,
+  OfficerEvidenceItem,
+  OfficerEvidenceReviewRequest,
+  OfficerStatusUpdateRequest,
+  OfficerStatusUpdateResponse,
 } from '@/types'
 
 /**
@@ -29,6 +36,10 @@ function buildQuery(filters: OfficerComplaintFilters): URLSearchParams {
   if (filters.language) params.set('language', filters.language)
   if (filters.pending_review_only) params.set('pending_review_only', 'true')
   if (filters.search) params.set('search', filters.search)
+  if (filters.date_from) params.set('date_from', filters.date_from)
+  if (filters.date_to) params.set('date_to', filters.date_to)
+  if (filters.sort_by) params.set('sort_by', filters.sort_by)
+  if (filters.sort_dir) params.set('sort_dir', filters.sort_dir)
   if (filters.limit !== undefined) params.set('limit', String(filters.limit))
   if (filters.offset !== undefined) params.set('offset', String(filters.offset))
   return params
@@ -80,6 +91,47 @@ export const officerApi = {
     const { data } = await apiClient.get<DuplicateMatchesPage>(
       `/complaints/${complaintId}/duplicates`,
       { params: { limit, offset } },
+    )
+    return data
+  },
+
+  async updateStatus(
+    complaintId: string,
+    payload: OfficerStatusUpdateRequest,
+  ): Promise<OfficerStatusUpdateResponse> {
+    const { data } = await apiClient.post<OfficerStatusUpdateResponse>(
+      `/officer/complaints/${complaintId}/status`,
+      payload,
+    )
+    return data
+  },
+
+  async reviewEvidence(
+    complaintId: string,
+    evidenceId: string,
+    payload: OfficerEvidenceReviewRequest,
+  ): Promise<OfficerEvidenceItem> {
+    const { data } = await apiClient.patch<OfficerEvidenceItem>(
+      `/officer/complaints/${complaintId}/evidence/${evidenceId}`,
+      payload,
+    )
+    return data
+  },
+
+  async listEscalations(complaintId: string): Promise<OfficerEscalationPage> {
+    const { data } = await apiClient.get<OfficerEscalationPage>(
+      `/officer/complaints/${complaintId}/escalations`,
+    )
+    return data
+  },
+
+  async createEscalation(
+    complaintId: string,
+    payload: OfficerEscalationCreateRequest,
+  ): Promise<OfficerEscalationItem> {
+    const { data } = await apiClient.post<OfficerEscalationItem>(
+      `/officer/complaints/${complaintId}/escalations`,
+      payload,
     )
     return data
   },

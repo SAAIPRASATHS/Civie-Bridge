@@ -7,16 +7,59 @@
  * is valid - that judgement belongs to an officer, and the panel says so.
  */
 
+import { Check, Flag, XCircle } from 'lucide-react'
+import { useState } from 'react'
+
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/field'
 import { Progress } from '@/components/ui/skeleton'
 import { AiSuggestionBadge, EvidenceStatusBadge } from '@/components/common/badges'
 import { EmptyState } from '@/components/common/states'
 import { formatBytes, formatDateTime, formatPercent } from '@/lib/format'
-import type { EvidenceAnalysisResult, OfficerEvidenceItem } from '@/types'
+import type {
+  EvidenceAnalysisResult,
+  EvidenceVerificationStatus,
+  OfficerEvidenceItem,
+  OfficerEvidenceReviewRequest,
+} from '@/types'
 
-export function EvidencePanel({ evidence }: { evidence: OfficerEvidenceItem[] }) {
+export function EvidencePanel({
+  evidence,
+  canReview = false,
+  onReview,
+}: {
+  evidence: OfficerEvidenceItem[]
+  canReview?: boolean
+  onReview?: (evidenceId: string, payload: OfficerEvidenceReviewRequest) => Promise<void>
+}) {
   const hasAnalysis = evidence.some((item) => item.analysis !== null)
+  const [notesById, setNotesById] = useState<Record<string, string>>({})
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const [reviewError, setReviewError] = useState<string | null>(null)
+
+  const handleReview = async (
+    evidenceId: string,
+    verificationStatus: EvidenceVerificationStatus,
+  ) => {
+    if (!onReview) return
+    setPendingId(evidenceId)
+    setReviewError(null)
+    try {
+      await onReview(evidenceId, {
+        verification_status: verificationStatus,
+        requires_manual_review:
+          verificationStatus === 'manual_review_required' || verificationStatus === 'uncertain',
+        verification_notes: notesById[evidenceId]?.trim() || null,
+      })
+    } catch (failure) {
+      setReviewError(failure instanceof Error ? failure.message : 'Could not update evidence review.')
+    } finally {
+      setPendingId(null)
+    }
+  }
 
   return (
     <Card>
@@ -32,6 +75,7 @@ export function EvidencePanel({ evidence }: { evidence: OfficerEvidenceItem[] })
       </CardHeader>
 
       <CardContent className="space-y-5">
+        {reviewError ? <Alert tone="danger">{reviewError}</Alert> : null}
         {evidence.length === 0 ? (
           <EmptyState
             title="No photos were attached"
@@ -48,11 +92,21 @@ export function EvidencePanel({ evidence }: { evidence: OfficerEvidenceItem[] })
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                      <p className="truncate text-sm font-semibold">{item.file_name}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-semibold">{item.file_name}</p>
+                        {item.evidence_kind === 'resolution' ? (
+                          <Badge tone="info">Resolution proof</Badge>
+                        ) : null}
+                      </div>
                       <p className="text-xs text-[var(--muted-foreground)]">
                         {item.mime_type ?? 'Type not recorded'} · {formatBytes(item.file_size_bytes)}{' '}
                         · uploaded {formatDateTime(item.uploaded_at)}
                       </p>
+                      {item.sha256_digest ? (
+                        <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
+                          SHA-256: {item.sha256_digest.slice(0, 16)}…
+                        </p>
+                      ) : null}
                       {item.caption ? (
                         <p className="text-sm leading-relaxed text-[var(--muted-foreground)]">
                           {item.caption}
@@ -61,6 +115,16 @@ export function EvidencePanel({ evidence }: { evidence: OfficerEvidenceItem[] })
                     </div>
                     <EvidenceStatusBadge status={item.verification_status} />
                   </div>
+
+                  {item.file_available && item.download_url ? (
+                    <div className="overflow-hidden rounded-md border border-[var(--border)] bg-[var(--secondary)]/30 p-2">
+                      <img
+                        src={item.download_url}
+                        alt={item.file_name}
+                        className="max-h-64 rounded object-contain"
+                      />
+                    </div>
+                  ) : null}
 
                   {item.relevance_score !== null ? (
                     <div className="space-y-1">
@@ -99,6 +163,50 @@ export function EvidencePanel({ evidence }: { evidence: OfficerEvidenceItem[] })
                     <p className="text-sm leading-relaxed text-[var(--muted-foreground)]">
                       {item.agent_explanation}
                     </p>
+                  ) : null}
+
+                  {canReview && onReview ? (
+                    <div className="space-y-3 border-t border-[var(--border)] pt-3">
+                      <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                        Officer evidence verification
+                      </p>
+                      <Input
+                        value={notesById[item.evidence_id] ?? item.verification_notes ?? ''}
+                        placeholder="Optional officer verification notes..."
+                        onChange={(event) =>
+                          setNotesById((prev) => ({
+                            ...prev,
+                            [item.evidence_id]: event.target.value,
+                          }))
+                        }
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="success"
+                          disabled={pendingId === item.evidence_id}
+                          onClick={() => handleReview(item.evidence_id, 'verified_relevant')}
+                        >
+                          <Check className="size-3.5" /> Verified relevant
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={pendingId === item.evidence_id}
+                          onClick={() => handleReview(item.evidence_id, 'not_relevant')}
+                        >
+                          <XCircle className="size-3.5" /> Not relevant
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={pendingId === item.evidence_id}
+                          onClick={() => handleReview(item.evidence_id, 'manual_review_required')}
+                        >
+                          <Flag className="size-3.5" /> Flag manual review
+                        </Button>
+                      </div>
+                    </div>
                   ) : null}
 
                   {analysis ? <AnalysisBlocks analysis={analysis} /> : null}

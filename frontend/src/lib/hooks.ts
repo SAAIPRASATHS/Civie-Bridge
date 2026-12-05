@@ -31,14 +31,20 @@ export function useAsyncData<T>(load: () => Promise<T>, deps: DependencyList): A
   // Keep the latest loader without making it a dependency, so an inline arrow
   // function at the call site does not trigger a request on every render.
   const loadRef = useRef(load)
-  loadRef.current = load
+  useEffect(() => {
+    loadRef.current = load
+  }, [load])
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
-    setError(null)
-    loadRef
-      .current()
+    Promise.resolve()
+      .then(() => {
+        if (!cancelled) {
+          setLoading(true)
+          setError(null)
+        }
+        return loadRef.current()
+      })
       .then((result) => {
         if (!cancelled) setData(result)
       })

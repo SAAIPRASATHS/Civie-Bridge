@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 
 import { LoadingState } from '@/components/common/states'
-import { useAuth } from '@/auth/AuthContext'
+import { useAuth } from '@/auth/useAuth'
 import { homePathForRole } from '@/lib/routes'
 import type { UserRole } from '@/types'
 
