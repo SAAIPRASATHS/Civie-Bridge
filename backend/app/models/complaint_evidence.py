@@ -50,6 +50,11 @@ class ComplaintEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     mime_type: Mapped[str | None] = mapped_column(String(100))
     file_size_bytes: Mapped[int | None] = mapped_column(Integer)
     caption: Mapped[str | None] = mapped_column(Text)
+    sha256_digest: Mapped[str | None] = mapped_column(String(64))
+    uploaded_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    evidence_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="submission")
 
     verification_status: Mapped[EvidenceVerificationStatus] = mapped_column(
         EVIDENCE_VERIFICATION_STATUS,
@@ -62,6 +67,9 @@ class ComplaintEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     agent_explanation: Mapped[str | None] = mapped_column(Text)
     analysis_model: Mapped[str | None] = mapped_column(String(120))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
 
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

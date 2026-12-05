@@ -25,6 +25,7 @@ from app.models.enums import (
     enum_values,
 )
 from app.models.escalation import EscalationRecord
+from app.models.feedback import ComplaintFeedback
 from app.models.officer import Officer
 from app.models.service_guideline import ServiceGuideline
 from app.models.status_history import ComplaintStatusHistory
@@ -40,6 +41,7 @@ TABLE_NAMES: tuple[str, ...] = (
     "complaint_evidence",
     "complaint_assignments",
     "complaint_status_history",
+    "complaint_feedback",
     "agent_execution_logs",
     "escalation_records",
     "service_guidelines",
@@ -55,6 +57,7 @@ __all__ = [
     "ComplaintAssignment",
     "ComplaintCategory",
     "ComplaintEvidence",
+    "ComplaintFeedback",
     "ComplaintLanguage",
     "ComplaintPriority",
     "ComplaintStatus",

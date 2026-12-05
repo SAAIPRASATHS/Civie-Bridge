@@ -25,9 +25,11 @@ compliant request must name where the original file is kept
 from __future__ import annotations
 
 import base64
+import hashlib
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -35,6 +37,7 @@ from app.agents.evidence import EvidenceAnalysisAgent, EvidenceImage
 from app.agents.pipeline import get_pipeline
 from app.api.deps import OFFICER_ROLES, AuthenticatedUser, SessionDep
 from app.core.logging import get_logger
+from app.core.storage import resolve_evidence_path
 from app.core.uploads import UploadValidationError, validate_image_upload
 from app.models.complaint import Complaint
 from app.models.complaint_evidence import ComplaintEvidence
@@ -165,6 +168,9 @@ def analyze_evidence(
             mime_type=upload.mime_type,
             file_size_bytes=upload.size_bytes or None,
             caption=payload.complaint_text,
+            sha256_digest=hashlib.sha256(upload.content).hexdigest(),
+            uploaded_by_user_id=user.id,
+            evidence_kind="submission",
             verification_status=analysis.verification_status,
             relevance_score=analysis.relevance_score,
             requires_manual_review=analysis.requires_manual_review,
@@ -192,6 +198,60 @@ def analyze_evidence(
             f"stored the analysis against {complaint.reference_id}; the complaint "
             "status was not changed and a human still reviews the evidence"
         ),
+    )
+
+
+@router.get(
+    "/{evidence_id}/file",
+    summary="Download or preview a stored evidence image",
+    description=(
+        "Serves a persisted evidence file to the owning citizen or an officer/admin. "
+        "Unauthorized or missing files answer 404."
+    ),
+)
+def get_evidence_file(
+    evidence_id: uuid.UUID,
+    session: SessionDep,
+    user: AuthenticatedUser,
+) -> FileResponse:
+    try:
+        evidence = session.get(ComplaintEvidence, evidence_id)
+        if evidence is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail=f"evidence {evidence_id} not found",
+            )
+        complaint = session.get(Complaint, evidence.complaint_id)
+        if complaint is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail=f"evidence {evidence_id} not found",
+            )
+        if user.role not in OFFICER_ROLES and complaint.citizen_id != user.id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail=f"evidence {evidence_id} not found",
+            )
+    except SQLAlchemyError as exc:
+        session.rollback()
+        logger.warning("Evidence file lookup failed: %s", exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"database unavailable: {type(exc).__name__}",
+        ) from exc
+
+    disk_path = resolve_evidence_path(evidence.storage_path)
+    if disk_path is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail="evidence file is not stored on disk",
+        )
+
+    return FileResponse(
+        path=disk_path,
+        media_type=evidence.mime_type or "application/octet-stream",
+        filename=evidence.file_name,
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 

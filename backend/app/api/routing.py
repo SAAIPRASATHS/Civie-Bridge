@@ -42,6 +42,7 @@ from app.models.enums import (
 )
 from app.models.officer import Officer
 from app.models.status_history import ComplaintStatusHistory
+from app.models.user import User
 from app.schemas.agent import ResolutionRecommendation, RoutingRecommendation
 
 logger = get_logger(__name__)
@@ -63,6 +64,13 @@ ASSIGNABLE_FROM: frozenset[ComplaintStatus] = frozenset(
         ComplaintStatus.UNDER_REVIEW,
         ComplaintStatus.AWAITING_APPROVAL,
         ComplaintStatus.ESCALATED,
+    }
+)
+
+REASSIGNABLE_FROM: frozenset[ComplaintStatus] = ASSIGNABLE_FROM | frozenset(
+    {
+        ComplaintStatus.ASSIGNED,
+        ComplaintStatus.IN_PROGRESS,
     }
 )
 
@@ -110,12 +118,21 @@ class ResolutionRecommendRequest(BaseModel):
 
 
 class RoutingDecisionRequest(BaseModel):
-    """An officer's decision on a routing recommendation."""
+    """An officer's decision on a routing recommendation or manual override."""
 
     model_config = ConfigDict(extra="forbid")
 
-    decision: Literal["approve", "reject"] = Field(
-        description="'approve' assigns the complaint; 'reject' leaves it unassigned."
+    decision: Literal["approve", "reject", "reassign"] = Field(
+        description=(
+            "'approve' assigns the recommended (or selected) department; "
+            "'reassign' overrides/changes the department with a mandatory reason; "
+            "'reject' leaves the complaint unassigned."
+        )
+    )
+    department_code: str | None = Field(
+        default=None,
+        max_length=20,
+        description="Optional department code override when assigning or reassigning.",
     )
     reviewer_id: uuid.UUID | None = Field(
         default=None,
@@ -130,6 +147,15 @@ class RoutingDecisionRequest(BaseModel):
     reason: str | None = None
     notes: str | None = None
 
+    @model_validator(mode="after")
+    def _validate_reassign(self) -> RoutingDecisionRequest:
+        if self.decision == "reassign":
+            if not (self.department_code and self.department_code.strip()):
+                raise ValueError("department_code is required when reassigning a complaint")
+            if not (self.reason and self.reason.strip()):
+                raise ValueError("reason is required when manually overriding or reassigning")
+        return self
+
 
 class RoutingDecisionResult(BaseModel):
     """The recorded outcome of an officer's routing decision."""
@@ -138,10 +164,13 @@ class RoutingDecisionResult(BaseModel):
 
     complaint_id: uuid.UUID
     reference_id: str
-    decision: Literal["approve", "reject"]
+    decision: Literal["approve", "reject", "reassign"]
     approval_status: AssignmentApprovalStatus
     department_code: str | None = None
     department_name: str | None = None
+    officer_id: uuid.UUID | None = None
+    officer_name: str | None = None
+    ai_recommended_department_code: str | None = None
 
     assignment_id: uuid.UUID
     assigned: bool
@@ -269,77 +298,149 @@ def decide_routing(
                 status.HTTP_404_NOT_FOUND, detail=f"complaint {complaint_id} not found"
             )
 
-        if payload.officer_id is not None and session.get(Officer, payload.officer_id) is None:
-            raise HTTPException(
-                status.HTTP_404_NOT_FOUND, detail=f"officer {payload.officer_id} not found"
-            )
+        selected_officer: Officer | None = None
+        selected_officer_name: str | None = None
+        if payload.officer_id is not None:
+            selected_officer = session.get(Officer, payload.officer_id)
+            if selected_officer is None:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND, detail=f"officer {payload.officer_id} not found"
+                )
+            if not selected_officer.is_available:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail=f"officer {payload.officer_id} is currently unavailable",
+                )
+            officer_user = session.get(User, selected_officer.user_id)
+            selected_officer_name = officer_user.full_name if officer_user else None
 
         recommendation = _ROUTING_AGENT.run(_routing_input_from_complaint(complaint))
-        if recommendation.recommended_department_code is None:
+        ai_department: Department | None = None
+        if recommendation.recommended_department_code is not None:
+            ai_department = session.execute(
+                select(Department).where(
+                    Department.code == recommendation.recommended_department_code
+                )
+            ).scalar_one_or_none()
+
+        requested_code = (
+            payload.department_code.strip().upper()
+            if payload.department_code and payload.department_code.strip()
+            else None
+        )
+        if requested_code is not None:
+            department = session.execute(
+                select(Department).where(Department.code == requested_code)
+            ).scalar_one_or_none()
+            if department is None:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND,
+                    detail=f"department {requested_code} not found",
+                )
+            if not department.is_active:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail=f"department {requested_code} is inactive",
+                )
+            is_override = (
+                recommendation.recommended_department_code is not None
+                and department.code != recommendation.recommended_department_code
+            )
+            if is_override and not (payload.reason and payload.reason.strip()):
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="reason is required when overriding the AI recommended department",
+                )
+        else:
+            if recommendation.recommended_department_code is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail=(
+                        "no department recommendation is available for this complaint; "
+                        "it needs manual triage"
+                    ),
+                )
+            department = ai_department
+            if department is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"recommended department {recommendation.recommended_department_code} "
+                        "is not present in the directory"
+                    ),
+                )
+            is_override = False
+
+        if selected_officer is not None and selected_officer.department_id != department.id:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
                 detail=(
-                    "no department recommendation is available for this complaint; "
-                    "it needs manual triage"
+                    f"officer {payload.officer_id} does not belong to department {department.code}"
                 ),
             )
 
-        department = session.execute(
-            select(Department).where(Department.code == recommendation.recommended_department_code)
-        ).scalar_one_or_none()
-        if department is None:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail=(
-                    f"recommended department {recommendation.recommended_department_code} "
-                    "is not present in the directory"
-                ),
-            )
-
-        approved = payload.decision == "approve"
+        assigns_department = payload.decision in ("approve", "reassign")
+        is_reassignment = payload.decision == "reassign" or (assigns_department and is_override)
         previous_status = complaint.status
-        if approved:
-            if previous_status not in ASSIGNABLE_FROM:
+        if assigns_department:
+            allowed_sources = (
+                REASSIGNABLE_FROM if payload.decision == "reassign" else ASSIGNABLE_FROM
+            )
+            if previous_status not in allowed_sources:
                 raise HTTPException(
                     status.HTTP_409_CONFLICT,
                     detail=(f"a complaint in status '{previous_status.value}' cannot be assigned"),
                 )
-            target_status = ComplaintStatus.ASSIGNED
+            target_status = (
+                previous_status
+                if payload.decision == "reassign" and previous_status == ComplaintStatus.IN_PROGRESS
+                else ComplaintStatus.ASSIGNED
+            )
+            approval_status = (
+                AssignmentApprovalStatus.REASSIGNED
+                if is_reassignment
+                else AssignmentApprovalStatus.APPROVED
+            )
         else:
             target_status = previous_status
+            approval_status = AssignmentApprovalStatus.REJECTED
 
         now = datetime.now(UTC)
         assignment = ComplaintAssignment(
             complaint_id=complaint.id,
             department_id=department.id,
             officer_id=payload.officer_id,
-            ai_recommended_department_id=department.id,
+            ai_recommended_department_id=ai_department.id if ai_department else None,
             ai_confidence=recommendation.confidence,
             ai_explanation=recommendation.rationale,
-            approval_status=(
-                AssignmentApprovalStatus.APPROVED if approved else AssignmentApprovalStatus.REJECTED
-            ),
+            approval_status=approval_status,
             assigned_by_user_id=reviewer.id,
-            approved_by_user_id=reviewer.id if approved else None,
-            approved_at=now if approved else None,
+            approved_by_user_id=reviewer.id if assigns_department else None,
+            approved_at=now if assigns_department else None,
             rejection_reason=(
                 None
-                if approved
+                if assigns_department
                 else (payload.reason or "routing recommendation rejected by an officer")
             ),
             notes=payload.notes,
         )
         session.add(assignment)
 
-        if approved:
+        if assigns_department:
             complaint.current_department_id = department.id
             complaint.status = target_status
 
-        decision_summary = (
-            "routing recommendation approved by an officer"
-            if approved
-            else "routing recommendation rejected by an officer; the complaint is unchanged"
-        )
+        if not assigns_department:
+            decision_summary = (
+                "routing recommendation rejected by an officer; the complaint is unchanged"
+            )
+        elif is_reassignment:
+            decision_summary = (
+                f"complaint manually assigned/reassigned to {department.code} by an officer"
+            )
+        else:
+            decision_summary = "routing recommendation approved by an officer"
+
         history = ComplaintStatusHistory(
             complaint_id=complaint.id,
             from_status=previous_status,
@@ -366,8 +467,11 @@ def decide_routing(
         approval_status=assignment.approval_status,
         department_code=department.code,
         department_name=department.name,
+        officer_id=payload.officer_id,
+        officer_name=selected_officer_name,
+        ai_recommended_department_code=recommendation.recommended_department_code,
         assignment_id=assignment.id,
-        assigned=approved,
+        assigned=assigns_department,
         status=complaint.status,
         recommendation_confidence=recommendation.confidence,
         audit_recorded=True,
@@ -376,7 +480,7 @@ def decide_routing(
         message=(
             f"assigned {complaint.reference_id} to {department.name} ({department.code}); "
             f"status is now '{complaint.status.value}'"
-            if approved
+            if assigns_department
             else f"rejected the routing recommendation for {complaint.reference_id}; "
             "the complaint is unchanged"
         ),

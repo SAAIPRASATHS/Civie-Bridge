@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.admin import router as admin_router
 from app.api.agents import router as agents_router
 from app.api.auth import router as auth_router
 from app.api.citizens import router as citizens_router
@@ -47,6 +48,7 @@ app = FastAPI(
 )
 
 app.include_router(auth_router)
+app.include_router(admin_router)
 app.include_router(citizens_router)
 app.include_router(officers_router)
 app.include_router(agents_router)

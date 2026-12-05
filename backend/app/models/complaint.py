@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from app.models.assignment import ComplaintAssignment
     from app.models.complaint_evidence import ComplaintEvidence
     from app.models.department import Department
+    from app.models.feedback import ComplaintFeedback
     from app.models.status_history import ComplaintStatusHistory
     from app.models.user import User
 
@@ -98,6 +99,12 @@ class Complaint(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     urgency_score: Mapped[float | None] = mapped_column(Numeric(4, 3, asdecimal=False))
     needs_clarification: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     clarification_question: Mapped[str | None] = mapped_column(Text)
+    clarification_response: Mapped[str | None] = mapped_column(Text)
+    clarification_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution_notes: Mapped[str | None] = mapped_column(Text)
+    resolved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
     duplicate_of_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("complaints.id", ondelete="SET NULL")
     )
@@ -124,6 +131,9 @@ class Complaint(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     status_history: Mapped[list[ComplaintStatusHistory]] = relationship(
         back_populates="complaint", cascade="all, delete-orphan"
+    )
+    feedback: Mapped[ComplaintFeedback | None] = relationship(
+        back_populates="complaint", uselist=False, cascade="all, delete-orphan"
     )
 
     __table_args__ = (

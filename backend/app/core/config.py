@@ -131,6 +131,8 @@ class Settings(BaseSettings):
     #: Image types the prototype accepts; the declared type must also match the
     #: bytes actually sniffed from the file.
     allowed_upload_types: str = "image/jpeg,image/png,image/webp"
+    #: Relative (to backend/) or absolute root directory for persisted evidence files.
+    evidence_upload_dir: str = "uploads"
     #: Browsers allowed to call the API with credentials. Kept as an explicit
     #: list - never "*" - because cookies are sent with the request.
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -173,6 +175,14 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         """Explicit browser origins allowed to send credentialed requests."""
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+
+    @property
+    def evidence_storage_root(self) -> Path:
+        """Resolved directory where validated evidence files are persisted."""
+        candidate = Path(self.evidence_upload_dir)
+        if candidate.is_absolute():
+            return candidate
+        return (BACKEND_DIR / candidate).resolve()
 
 
 @lru_cache(maxsize=1)
