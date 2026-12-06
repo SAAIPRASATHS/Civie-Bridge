@@ -57,6 +57,7 @@ from app.models.enums import (
     ComplaintLanguage,
     ComplaintPriority,
     ComplaintStatus,
+    EvidenceVerificationStatus,
 )
 from app.models.feedback import ComplaintFeedback
 from app.models.status_history import ComplaintStatusHistory
@@ -570,31 +571,38 @@ def _record_evidence(
     *,
     uploaded_by_user_id: uuid.UUID | None = None,
 ) -> None:
-    """Store one evidence row per analysed image, saving validated bytes safely."""
-    by_name = {upload.file_name: upload for upload in uploads}
-    for index, analysis in enumerate(analyses):
-        name = analysis.file_name or "evidence"
-        upload = uploads[index] if index < len(uploads) else by_name.get(name)
-        stored = save_evidence_bytes(complaint.id, upload) if upload is not None else None
+    """Persist every validated upload to disk and DB, attaching AI analysis if available."""
+    by_name = {getattr(item, "file_name", None): item for item in analyses}
+    for index, upload in enumerate(uploads):
+        analysis = analyses[index] if index < len(analyses) else by_name.get(upload.file_name)
+        stored = save_evidence_bytes(complaint.id, upload)
         session.add(
             ComplaintEvidence(
                 complaint_id=complaint.id,
-                file_name=name,
-                storage_path=stored.storage_path if stored else name,
-                mime_type=upload.mime_type if upload else None,
-                file_size_bytes=upload.size_bytes if upload else None,
-                sha256_digest=(
-                    stored.sha256_digest if stored else getattr(analysis, "sha256_digest", None)
-                ),
+                file_name=upload.file_name,
+                storage_path=stored.storage_path,
+                mime_type=upload.mime_type,
+                file_size_bytes=upload.size_bytes,
+                sha256_digest=stored.sha256_digest,
                 uploaded_by_user_id=uploaded_by_user_id,
                 evidence_kind="submission",
                 caption=None,
-                verification_status=analysis.verification_status,
-                relevance_score=analysis.relevance_score,
-                requires_manual_review=analysis.requires_manual_review,
-                verification_notes=analysis.verification_notes,
-                agent_explanation=analysis.reasoning,
-                analysis_model=analysis.model_name,
+                verification_status=(
+                    analysis.verification_status
+                    if analysis is not None
+                    else EvidenceVerificationStatus.MANUAL_REVIEW_REQUIRED
+                ),
+                relevance_score=analysis.relevance_score if analysis is not None else None,
+                requires_manual_review=(
+                    analysis.requires_manual_review if analysis is not None else True
+                ),
+                verification_notes=(
+                    analysis.verification_notes
+                    if analysis is not None
+                    else "Automated evidence analysis was skipped during triage; manual officer review required."
+                ),
+                agent_explanation=analysis.reasoning if analysis is not None else None,
+                analysis_model=analysis.model_name if analysis is not None else None,
             )
         )
 
@@ -704,8 +712,14 @@ def submit_complaint(
             )
         else:
             complaint = _persist_minimal(session, payload, citizen.id, intake=result.intake)
-            if payload.evidence:
-                logger.info("Evidence analysis skipped; the agent pipeline was unusable")
+            if uploads:
+                _record_evidence(
+                    session,
+                    complaint,
+                    result.evidence,
+                    uploads,
+                    uploaded_by_user_id=citizen.id,
+                )
 
         _record_initial_history(session, complaint)
         session.commit()
