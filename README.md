@@ -13,21 +13,23 @@ classifies and de-duplicates them, routes them to the responsible municipal
 department, drafts resolution recommendations, watches SLA deadlines, and keeps a
 human officer in the loop for every consequential decision.
 
-> **Status: Phases 1–9 complete — full-stack Citizen Portal (`/app`), Officer
-> Dashboard (`/officer`), and Administrator Control Plane (`/admin`) wired to
-> FastAPI + PostgreSQL + LangGraph + Ollama over server-side HttpOnly session
-> cookies.** Every consequential decision (duplicate links, department routing &
-> manual overrides, complaint status transitions, escalation execution, evidence
-> verification, resolution/closure) remains strictly human-gated with audit trails.
+> **Status: Phases 1–10 complete — production-hardened full-stack Citizen Portal
+> (`/app`), Officer Dashboard (`/officer`), and Administrator Control Plane (`/admin`)
+> backed by FastAPI + PostgreSQL 17 + LangGraph + Ollama over server-side HttpOnly
+> session cookies, rate limiting, OWASP security headers, verified DB backups,
+> Playwright E2E coverage, and Docker + HTTPS reverse-proxy deployment assets.** Every
+> consequential decision (duplicate links, department routing & manual overrides,
+> complaint status transitions, escalation execution, evidence verification,
+> resolution/closure) remains strictly human-gated with audit trails.
 
 ---
 
-## 1. Current state (Phases 1–9)
+## 1. Current state (Phases 1–10)
 
 | Phase | Delivered and verified |
 |---|---|
 | **1 — Environment** | Repository structure, `.env` configuration, PostgreSQL 17 database + least-privilege role, SQLAlchemy access layer, Ollama integration (`python -m app.cli health`) |
-| **2 — Database and dataset** | SQLAlchemy 2.0 models across **11 tables** (adding `complaint_feedback`), **11 native PG enum types**, reversible Alembic migrations (`0255b8fcf1e2` → `9a4c2d8f1b01`), **1,050-complaint** synthetic dataset + prototype department directory & service guidelines |
+| **2 — Database and dataset** | SQLAlchemy 2.0 models across **11 tables** (adding `complaint_feedback`), **11 native PG enum types**, reversible Alembic migrations (`0255b8fcf1e2` → `9a4c2d8f1b01` → `1c2d3e4f5a6b`), **1,050-complaint** synthetic dataset + prototype department directory & service guidelines |
 | **3 — Agents** | **Complaint Intake Agent** and **Classification Agent**, Pydantic result schemas, protected FastAPI endpoints, DB persistence with per-step agent execution logs |
 | **4 — Agents + integration** | **Duplicate Detection Agent** (offline TF-IDF + Haversine; 70/30 text/geography; category guard) and **Evidence Verification Agent** (OpenCV measurements only), offline benchmark harness (`ml/duplicate_detection/`), officer link-review workflow |
 | **5 — Routing and resolution** | **Department Routing Agent** (deterministic rule-match over prototype directory) and **Resolution Recommendation Agent** (prototype guidelines + unverified SLA disclosure), officer assignment approval & manual override (`reassigned`) workflow |
@@ -35,6 +37,7 @@ human officer in the loop for every consequential decision.
 | **7 — Auth & RBAC** | Server-side session auth (`scrypt` hashes, HMAC-signed HttpOnly cookie), typed role guards (`CitizenUser` / `OfficerUser` / `AdminUser`), upload validation (`app/core/uploads.py`), citizen isolation & officer API |
 | **8 — React Portal Foundation** | React 19 + TypeScript + Vite 8 + Tailwind 4 frontend (`/app`, `/officer`), self-registration, session cookie login, Recharts analytics, Leaflet location picker, API client & Vitest suite |
 | **9 — Complete Integration & Admin Plane** | Full Citizen lifecycle (`title`, search/status filters, DB-backed `/api/citizen/stats`, clarification replies, disk evidence storage + SHA-256 + image previews + post-submit uploads, resolution satisfaction feedback); Officer lifecycle transitions, manual routing override + officer assignment, evidence review, escalation requests & full queue filters/sorting; Dedicated Admin portal (`/admin`: overview, user/role management with last-admin guard, department CRUD, officer capacity, SLA guideline configuration, escalation execution, agent logs & sanitized system health) |
+| **10 — Production Readiness & Deployment** | Sliding-window rate limiting (`app/core/rate_limit.py`), OWASP HTTP security headers middleware, FastAPI `lifespan` fail-closed production security validation, sanitized `/health` output, citizen upload persistence fix on triage bypass, composite PostgreSQL query indexes (`1c2d3e4f5a6b`), configurable pool tuning, cross-platform `pg_dump`/`pg_restore` backup/checksum verification tooling, full Playwright browser E2E suite, `backend/Dockerfile`, `frontend/Dockerfile`, Nginx HTTP/TLS reverse proxy (`deploy/nginx-https.conf`), hardened Compose configs, and `.env.production.example` |
 
 | Area | What exists now |
 |---|---|
@@ -1095,7 +1098,7 @@ python -m ruff format --check app ../tests ../agents
 | 7 | ✅ FastAPI integration — server-side session auth, role-based authorisation, the citizen portal and the read-only officer dashboard |
 | 8 | ✅ React Citizen Portal + Officer Dashboard foundation (`/app`, `/officer`), self-registration, Recharts analytics & Leaflet location picker |
 | 9 | ✅ Complete lifecycle integration, safe evidence storage/previews, manual routing override, clarification/feedback, & Admin Control Plane (`/admin`) |
-| 10 | Full GIS hotspot heatmaps, multi-experiment evaluation & containerised production deployment |
+| 10 | ✅ Security hardening, AI/fallback verification, DB backups & indexes, Playwright E2E, & containerised HTTPS deployment |
 
 ---
 
@@ -1110,12 +1113,12 @@ None of them blocks the current phase; they are recorded so they are not lost.
 | R-02 | The **22 hand-labelled duplicate pairs** are a preliminary benchmark, not a production accuracy claim. | Known limitation | Labelled "preliminary" wherever it is quoted; the held-out set must be expanded before any accuracy figure is treated as real. |
 | R-03 | The `char_wb` TF-IDF vectoriser is the validated baseline; **char-only / word-only / combined** n-grams have not yet been compared. | Open experiment | Scheduled as a separate experiment; a combined vectoriser is adopted only if precision/recall/F1 measurably improve (especially for Tamil / transliterated Tamil). |
 | R-04 | The **0.85 cross-category penalty** is an initial *configurable* safeguard, not a settled threshold. | Open validation | To be validated against more labelled examples before it is treated as final. |
-| R-05 | Two FastAPI `on_event` **deprecation warnings** (`app/main.py`). | Tech debt | Non-blocking; migrate to lifespan event handlers. |
+| R-05 | FastAPI `on_event` deprecation warnings (`app/main.py`). | Resolved (Phase 10) | Migrated to `@asynccontextmanager` `lifespan` handler (`app/main.py`). |
 | R-06 | All departments, service guidelines and SLA values are **synthetic prototype data** (`is_verified=False`). | Accepted (by design) | Labelled prototype everywhere; never presented as an official municipal assignment or government commitment. |
 | R-07 | The Phase 6 checkpointer is **in-process and not durable across restarts** (`langgraph-checkpoint` ships no SQLite saver here). | Known limitation | Fine for the synchronous `/run` call and for resume within one process; a paused run is lost if the server restarts. A persistent checkpointer (e.g. Postgres) is required before interruptions are used in production. |
 | R-08 | Live LLM latency is materially higher than the deterministic path (a CPU-only workflow run measured ≈ 89 s end to end). | Known limitation | Acceptable for a prototype; per-node timings are recorded so a bottleneck is visible. LLM nodes are deliberately **not** parallelised against the single local model. |
 | R-09 | Sessions are **stateless** (no server-side session table), so a token cannot be revoked before it expires; signing out only clears the cookie. | Design trade-off | Acceptable for a prototype with an 8-hour TTL. A durable revocation list or a shorter TTL is required before sessions are used in production. |
-| R-10 | The session secret and the demo account passwords ship as **development defaults** in configuration. | Security debt | Documented and surfaced by `/api/auth/demo-accounts` (development/test only). `SESSION_SECRET_KEY` and the `AUTH_*_PASSWORD` values must be replaced before any non-prototype deployment. |
+| R-10 | Default development secrets/passwords in `.env.example`. | Mitigated (Phase 10) | `Settings` + `lifespan` enforce fail-closed startup validation when `ENVIRONMENT=production` (rejecting dev secrets/passwords, `DEBUG=true`, insecure cookies, or `*` CORS origins); see `.env.production.example`. |
 
 **Phase 3 safeguard — confirmed implemented.** The classification agent caps a
 model-driven escalation at `HIGH` (`MODEL_ESCALATION_CEILING`); a `CRITICAL`
@@ -1157,3 +1160,61 @@ oversized, mislabelled or not a decodable image is rejected with a caller-safe
 | `403` on an officer endpoint | The account's role is `citizen`; sign in as an officer or administrator |
 | `the uploaded file ... was rejected` (`422`) | The image is an unsupported type, mislabelled, corrupt or over `MAX_UPLOAD_BYTES` |
 | Signed in but every request is anonymous | The cookie is not being sent — enable credentialed CORS (a listed `CORS_ORIGINS` value) on the browser side |
+
+---
+
+## 12. Phase 10 Production Architecture, Backups, Testing & Deployment
+
+### 12.1 Production Security Hardening
+- **Fail-closed production config** (`backend/app/core/config.py`): when `ENVIRONMENT=production`, startup refuses to boot if `DEBUG=true`, `SESSION_COOKIE_SECURE=false`, `CORS_ORIGINS` is empty or contains `*`, `SESSION_SECRET_KEY` is < 32 chars or retains the dev default, or `POSTGRES_PASSWORD` / `AUTH_*_PASSWORD` retain prototype defaults.
+- **HTTP security headers middleware** (`backend/app/main.py`): attaches `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`, `X-XSS-Protection: 0`, `Cross-Origin-Opener-Policy: same-origin`, `Cache-Control: no-store` & `Content-Security-Policy` on API/health endpoints, and `Strict-Transport-Security` when `SESSION_COOKIE_SECURE=true` or `SECURITY_HSTS_ENABLED=true`.
+- **Sliding-window rate limiting** (`backend/app/core/rate_limit.py`): protects `/api/auth/login` & `/api/auth/register` (`RATE_LIMIT_AUTH_REQUESTS=20/60s`), AI/submission routes (`RATE_LIMIT_AI_REQUESTS=30/60s`), and general `/api/*` traffic (`RATE_LIMIT_API_REQUESTS=180/60s`), honoring `X-Forwarded-For` / `X-Real-IP` only when `TRUST_PROXY_HEADERS=true`.
+- **Sanitized `/health` probe**: hides internal DB versions, extensions, Ollama URLs, pulled model inventories, and raw exception strings when `ENVIRONMENT=production` (full masked diagnostics remain available to admins on `GET /api/admin/system-health`).
+
+### 12.2 Database Operations, Indexes & Backups
+- **Alembic migrations**: `0255b8fcf1e2` (initial schema) → `9a4c2d8f1b01` (evidence SHA-256, clarification/resolution notes, satisfaction feedback) → `1c2d3e4f5a6b` (composite indexes `ix_complaints_citizen_reported`, `ix_escalations_status_created`).
+- **Connection pool tuning** (`app/database/session.py`): `pool_pre_ping=True`, `DB_POOL_SIZE` (default `5`), `DB_MAX_OVERFLOW` (`10`), `DB_POOL_TIMEOUT` (`30s`), `DB_POOL_RECYCLE` (`1800s`).
+- **Backups & restore**:
+  ```bash
+  # Cross-platform Python CLI (creates custom -Fc archive + .sha256 manifest + pg_restore TOC verification)
+  cd backend
+  python scripts/db_backup.py backup --out ./backups
+  python scripts/db_backup.py verify ./backups/<archive>.dump
+  python scripts/db_backup.py restore ./backups/<archive>.dump
+
+  # Linux / container shell helpers
+  ./scripts/backup_db.sh ./backups
+  ./scripts/restore_db.sh ./backups/<archive>.dump
+  ```
+
+### 12.3 Verification Suites
+- **Backend unit + API + DB + AI reliability tests**:
+  ```bash
+  # Clear Windows host DEBUG=release if present before running Settings/pytest
+  python -m pytest -q
+  ```
+- **Frontend build, lint & unit tests**:
+  ```bash
+  cd frontend
+  npm run test
+  npm run lint
+  npm run build
+  ```
+- **Full Playwright Chromium Browser E2E suite** (Citizen registration/submission/evidence upload/clarification/feedback + Officer triage/duplicates/evidence verification/manual routing/escalation/resolution + Admin overview/users/departments/officers/guidelines/escalation approval/system health + RBAC & negative auth checks):
+  ```bash
+  CIVICBRIDGE_RUN_E2E=1 python -m pytest tests/test_phase10_e2e_browser.py -v -s
+  ```
+
+### 12.4 Containerised & HTTPS Deployment
+- **Local / staging Compose stack** (`docker-compose.yml`): starts PostgreSQL 17, FastAPI backend (`backend/Dockerfile`, auto-running `alembic upgrade head`, persistent `evidence_uploads` & `db_backups` volumes), and Nginx-served React SPA (`frontend/Dockerfile`, proxying `/api` + `/health`). Host Ollama (`civicbridge-ai:latest`) is reached via `http://host.docker.internal:11434`:
+  ```bash
+  docker compose up -d --build
+  ```
+- **Production TLS deployment** (`docker-compose.prod.yml` + `deploy/nginx-https.conf` + `.env.production.example`):
+  1. Copy `.env.production.example` to `.env.production` and replace all `CHANGE_ME_*` secrets (`SESSION_SECRET_KEY`, `POSTGRES_PASSWORD`, `AUTH_*_PASSWORD`, `CORS_ORIGINS`).
+  2. Place TLS certificates at `./deploy/certs/fullchain.pem` and `./deploy/certs/privkey.pem`.
+  3. Launch with isolated internal PostgreSQL network and HTTPS-only ingress on ports `80`/`443`:
+     ```bash
+     docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+     ```
+- **Note on local validation**: On hosts without a Docker daemon installed, container image builds (`docker compose up --build`) cannot be executed locally; backend runtime dependencies (`backend/requirements.txt`, including `opencv-python-headless==4.10.0.84`), frontend production builds (`npm run build`), Compose YAML schemas, Nginx configs, and all application tests were verified directly.
