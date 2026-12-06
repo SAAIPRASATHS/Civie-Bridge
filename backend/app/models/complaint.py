@@ -180,6 +180,7 @@ class Complaint(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_complaints_ward", "ward"),
         Index("ix_complaints_department", "current_department_id"),
         Index("ix_complaints_citizen", "citizen_id"),
+        Index("ix_complaints_citizen_reported", "citizen_id", "reported_at"),
         Index("ix_complaints_sla_due", "sla_due_at"),
         Index("ix_complaints_duplicate_of", "duplicate_of_id"),
         Index("ix_complaints_language", "language"),

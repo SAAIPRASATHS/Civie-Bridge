@@ -30,6 +30,9 @@ yarn-error.log*
 datasets/raw/
 datasets/generated/
 backend/uploads/
+backend/backups/
+*.dump
+*.dump.sha256
 *.sqlite3
 *.db
 models/checkpoints/

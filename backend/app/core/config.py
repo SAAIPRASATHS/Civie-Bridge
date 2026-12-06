@@ -152,6 +152,12 @@ class Settings(BaseSettings):
     #: Force Strict-Transport-Security header (also implied by session_cookie_secure).
     security_hsts_enabled: bool = False
 
+    # -- Database connection pool (Phase 10) --------------------------------
+    db_pool_size: int = Field(default=5, ge=1)
+    db_max_overflow: int = Field(default=10, ge=0)
+    db_pool_timeout: int = Field(default=30, ge=1)
+    db_pool_recycle: int = Field(default=1800, ge=30)
+
     @property
     def is_production(self) -> bool:
         return self.environment.strip().lower() == "production"

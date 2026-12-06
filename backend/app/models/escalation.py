@@ -101,6 +101,7 @@ class EscalationRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         Index("ix_escalations_complaint", "complaint_id"),
         Index("ix_escalations_status", "status"),
+        Index("ix_escalations_status_created", "status", "created_at"),
         Index("ix_escalations_trigger", "trigger"),
     )
 
