@@ -1,0 +1,133 @@
+# Standalone Production Docker Compose configuration for CivicBridge AI.
+# Usage:
+#   cp .env.production.example .env.production
+#   # Fill secrets & place TLS certs in ./deploy/certs/{fullchain,privkey}.pem
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Hardening enforced:
+# - PostgreSQL, Backend, and Frontend expose NO direct host ports; all ingress
+#   passes through the TLS reverse proxy (`proxy`) on ports 80 and 443.
+# - PostgreSQL lives strictly on `civicbridge_internal` (`internal: true`).
+# - Backend exits non-zero if `ENVIRONMENT=production` still has dev defaults.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: civicbridge-postgres-prod
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    volumes:
+      - pgdata_prod:/var/lib/postgresql/data
+      - ./backend/scripts/init_db.sql:/docker-entrypoint-initdb.d/01_init_db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-civicbridge_app} -d ${POSTGRES_DB:-civicbridge}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - civicbridge_internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: civicbridge-backend-prod
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env.production
+    environment:
+      ENVIRONMENT: production
+      DEBUG: "false"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      EVIDENCE_UPLOAD_DIR: /app/uploads
+      SESSION_COOKIE_SECURE: "true"
+      SECURITY_HSTS_ENABLED: "true"
+      TRUST_PROXY_HEADERS: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - evidence_uploads_prod:/app/uploads
+      - db_backups_prod:/app/backups
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      start_period: 20s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - civicbridge_internal
+      - civicbridge_edge
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: civicbridge-frontend-prod
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - civicbridge_edge
+
+  proxy:
+    image: nginx:1.27-alpine
+    container_name: civicbridge-https-proxy
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx-https.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+      - certbot_webroot:/var/www/certbot
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - civicbridge_edge
+
+volumes:
+  pgdata_prod:
+  evidence_uploads_prod:
+  db_backups_prod:
+  certbot_webroot:
+
+networks:
+  civicbridge_internal:
+    driver: bridge
+    internal: true
+  civicbridge_edge:
+    driver: bridge

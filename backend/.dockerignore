@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+uploads/
+backups/
+*.dump
+*.dump.sha256
+*.log
+.env

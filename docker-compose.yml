@@ -1,15 +1,7 @@
-# CivicBridge AI - local infrastructure
-#
-# Docker is optional for Phase 1 (a native PostgreSQL 17 install is used in
-# development). This compose file reproduces the same topology in containers.
-#
-# NOTE: pgvector and PostGIS images are listed for the intended production
-# topology. The current development environment intentionally runs stock
-# PostgreSQL 17 with pg_trgm + uuid-ossp, and the duplicate-detection agent
-# falls back to Python cosine similarity over embeddings stored in PostgreSQL.
-#
-#   docker compose up -d postgres
-#   docker compose --profile extensions up -d postgres-ai
+# CivicBridge AI local / staging multi-service Compose stack.
+# Default stack starts PostgreSQL 17, FastAPI backend, and Nginx+React frontend.
+# Ollama defaults to the host runtime via host.docker.internal:11434 so your
+# GPU/CUDA installation and frozen `civicbridge-ai:latest` model stay intact.
 
 services:
   postgres:
@@ -17,40 +9,38 @@ services:
     container_name: civicbridge-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: civicbridge_app
+      POSTGRES_USER: ${POSTGRES_USER:-civicbridge_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-civicbridge_dev_password}
-      POSTGRES_DB: civicbridge
+      POSTGRES_DB: ${POSTGRES_DB:-civicbridge}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - civicbridge_pgdata:/var/lib/postgresql/data
-      - ./backend/scripts/init_db.sql:/docker-entrypoint-initdb.d/00_civicbridge_init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/scripts/init_db.sql:/docker-entrypoint-initdb.d/01_init_db.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U civicbridge_app -d civicbridge"]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-civicbridge_app} -d ${POSTGRES_DB:-civicbridge}"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+    networks:
+      - civicbridge_internal
 
-  # Intended production topology: PostgreSQL + pgvector + PostGIS.
-  # Enable with: docker compose --profile extensions up -d postgres-ai
-  postgres-ai:
+  # Optional spatial extension profile (start with: docker compose --profile postgis up -d)
+  postgis:
     image: postgis/postgis:17-3.5
-    profiles: ["extensions"]
-    container_name: civicbridge-postgres-ai
+    container_name: civicbridge-postgis
+    profiles: ["postgis"]
     restart: unless-stopped
     environment:
-      POSTGRES_USER: civicbridge_app
+      POSTGRES_USER: ${POSTGRES_USER:-civicbridge_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-civicbridge_dev_password}
-      POSTGRES_DB: civicbridge
+      POSTGRES_DB: ${POSTGRES_DB:-civicbridge}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - civicbridge_pgdata_ai:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U civicbridge_app -d civicbridge"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - civicbridge_internal
 
   backend:
     build:
@@ -63,19 +53,57 @@ services:
         condition: service_healthy
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEBUG: ${DEBUG:-false}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
-      POSTGRES_USER: civicbridge_app
+      POSTGRES_USER: ${POSTGRES_USER:-civicbridge_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-civicbridge_dev_password}
-      POSTGRES_DB: civicbridge
-      # Points at the host's Ollama runtime, not a container.
+      POSTGRES_DB: ${POSTGRES_DB:-civicbridge}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1:latest}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-civicbridge-ai:latest}
+      EVIDENCE_UPLOAD_DIR: /app/uploads
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:-civicbridge-prototype-session-key-change-me}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - evidence_uploads:/app/uploads
+      - db_backups:/app/backups
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      start_period: 20s
+      retries: 5
+    networks:
+      - civicbridge_internal
+      - civicbridge_edge
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: civicbridge-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    networks:
+      - civicbridge_edge
 
 volumes:
-  civicbridge_pgdata:
-  civicbridge_pgdata_ai:
+  pgdata:
+  evidence_uploads:
+  db_backups:
+
+networks:
+  civicbridge_internal:
+    driver: bridge
+  civicbridge_edge:
+    driver: bridge
