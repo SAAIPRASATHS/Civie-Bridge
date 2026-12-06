@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/app/core/config.py -> backend/app/core -> backend/app -> backend -> <repo root>
@@ -136,6 +136,69 @@ class Settings(BaseSettings):
     #: Browsers allowed to call the API with credentials. Kept as an explicit
     #: list - never "*" - because cookies are sent with the request.
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # -- Security & rate limiting (Phase 10) --------------------------------
+    #: Trust X-Forwarded-For / X-Real-IP headers only when behind Nginx/reverse proxy.
+    trust_proxy_headers: bool = False
+    #: Sliding-window rate limiting on auth, AI, and general API routes.
+    rate_limit_enabled: bool = True
+    #: Keep false so the Starlette in-process TestClient is not throttled across
+    #: regression suites unless a rate-limit test explicitly turns it on.
+    rate_limit_apply_to_testclient: bool = False
+    rate_limit_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_auth_requests: int = Field(default=20, ge=1)
+    rate_limit_ai_requests: int = Field(default=30, ge=1)
+    rate_limit_api_requests: int = Field(default=180, ge=1)
+    #: Force Strict-Transport-Security header (also implied by session_cookie_secure).
+    security_hsts_enabled: bool = False
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.strip().lower() == "production"
+
+    def production_security_issues(self) -> list[str]:
+        """Return insecure defaults that must be fixed before production boot."""
+        if not self.is_production:
+            return []
+
+        issues: list[str] = []
+        if self.debug:
+            issues.append("DEBUG must be false in production")
+        if (
+            self.session_secret_key == "civicbridge-prototype-session-key-change-me"
+            or len(self.session_secret_key.strip()) < 32
+        ):
+            issues.append("SESSION_SECRET_KEY must be replaced with a random secret (>= 32 chars)")
+        if not self.database_url_override and (
+            self.postgres_password == "civicbridge_dev_password"
+            or not self.postgres_password.strip()
+        ):
+            issues.append("POSTGRES_PASSWORD must not use the prototype default")
+        if (
+            self.auth_citizen_password == "citizen-demo-password"
+            or self.auth_officer_password == "officer-demo-password"
+            or self.auth_admin_password == "admin-demo-password"
+        ):
+            issues.append("AUTH_*_PASSWORD prototype defaults must not be used in production")
+        if not self.session_cookie_secure:
+            issues.append("SESSION_COOKIE_SECURE must be true in production")
+        origins = self.cors_origin_list
+        if not origins or "*" in origins:
+            issues.append("CORS_ORIGINS must explicitly list allowed origins without '*'")
+        return issues
+
+    def validate_production_security(self) -> None:
+        """Fail closed if any insecure default remains in production mode."""
+        issues = self.production_security_issues()
+        if issues:
+            raise ValueError(
+                "Refusing to start in production with insecure configuration: " + "; ".join(issues)
+            )
+
+    @model_validator(mode="after")
+    def _validate_environment_security(self) -> Settings:
+        self.validate_production_security()
+        return self
 
     @computed_field  # type: ignore[prop-decorator]
     @property
