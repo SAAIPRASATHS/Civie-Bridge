@@ -76,34 +76,67 @@ def _wait_for_http(url: str, timeout_s: float = 45.0) -> None:
     raise TimeoutError(f"HTTP service at {url} did not return 200 within {timeout_s}s")
 
 
+def _kill_proc_tree(proc: subprocess.Popen[bytes]) -> None:
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 @contextmanager
 def _ensure_live_stack():
     """Start uvicorn + vite dev server if neither port is currently serving."""
     started: list[subprocess.Popen[bytes]] = []
+    backend_ref: list[subprocess.Popen[bytes] | None] = [None]
     env = os.environ.copy()
     env.pop("DEBUG", None)
 
+    def _start_backend() -> subprocess.Popen[bytes]:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8000",
+            ],
+            cwd=str(BACKEND_DIR),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        _wait_for_http("http://127.0.0.1:8000/", timeout_s=45.0)
+        return proc
+
+    def _restart_backend() -> None:
+        if backend_ref[0] is not None:
+            _kill_proc_tree(backend_ref[0])
+            if backend_ref[0] in started:
+                started.remove(backend_ref[0])
+            backend_ref[0] = None
+            time.sleep(0.5)
+            new_proc = _start_backend()
+            backend_ref[0] = new_proc
+            started.append(new_proc)
+
     try:
         if not _port_open("127.0.0.1", 8000):
-            backend_proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "uvicorn",
-                    "app.main:app",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    "8000",
-                ],
-                cwd=str(BACKEND_DIR),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            backend_proc = _start_backend()
+            backend_ref[0] = backend_proc
             started.append(backend_proc)
-            _wait_for_http("http://127.0.0.1:8000/", timeout_s=45.0)
 
         if not _port_open("127.0.0.1", 5173):
             npm_exe = "npm.cmd" if os.name == "nt" else "npm"
@@ -118,22 +151,10 @@ def _ensure_live_stack():
             started.append(frontend_proc)
             _wait_for_http("http://127.0.0.1:5173/", timeout_s=45.0)
 
-        yield
+        yield {"restart_backend": _restart_backend}
     finally:
         for proc in reversed(started):
-            if os.name == "nt":
-                subprocess.run(
-                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                )
-            else:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+            _kill_proc_tree(proc)
 
 
 def _wait_for_path(page, expected_suffix: str, *, timeout: int = 15000) -> None:
@@ -159,7 +180,7 @@ def run_browser_e2e_suite() -> str:
     ref_id = ""
     complaint_uuid = ""
 
-    with _ensure_live_stack():
+    with _ensure_live_stack() as stack:
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 png_path = Path(tmpdir) / "phase10_drain.png"
@@ -355,14 +376,26 @@ def run_browser_e2e_suite() -> str:
                         )
 
                     page.get_by_role("tab", name="Routing").click()
-                    page.get_by_role("button", name="Manual assign / override").click()
-                    page.get_by_label("Department", exact=True).select_option("RIM")
-                    page.get_by_label(re.compile("Reason")).fill(
-                        "Stormwater drain unit"
-                    )
-                    page.get_by_role(
-                        "button", name="Assign / override", exact=True
-                    ).click()
+                    approve_btn = page.get_by_role("button", name="Approve routing")
+                    if approve_btn.count() > 0:
+                        approve_btn.click()
+                        page.get_by_label(re.compile("Reason")).fill(
+                            "Approved recommended department"
+                        )
+                        page.get_by_role(
+                            "button", name="Confirm assignment", exact=True
+                        ).click()
+                    else:
+                        page.get_by_role(
+                            "button", name="Manual assign / override"
+                        ).click()
+                        page.get_by_label("Department", exact=True).select_option("RIM")
+                        page.get_by_label(re.compile("Reason")).fill(
+                            "Stormwater drain unit"
+                        )
+                        page.get_by_role(
+                            "button", name="Assign / override", exact=True
+                        ).click()
                     page.get_by_text("Routing decision recorded").wait_for(
                         timeout=10000
                     )
@@ -407,6 +440,15 @@ def run_browser_e2e_suite() -> str:
                         timeout=10000
                     )
 
+                    # Verify state & auth survive full browser refresh
+                    page.reload(wait_until="domcontentloaded")
+                    page.get_by_text("Cleared silt blockage at North gate.").wait_for(
+                        timeout=10000
+                    )
+                    page.get_by_text("Your satisfaction feedback").wait_for(
+                        timeout=10000
+                    )
+
                     # 5. Admin control plane + escalation decision + secret-leak check
                     page.get_by_role("button", name="Sign out").click()
                     page.get_by_role("button", name="Sign out").last.click()
@@ -446,6 +488,18 @@ def run_browser_e2e_suite() -> str:
                     esc_row.wait_for(timeout=15000)
                     esc_row.get_by_role("button", name="Approve").click()
                     page.get_by_text("Escalation approved").wait_for(timeout=15000)
+
+                    # Verify session cookie & DB mutations persist across backend restart
+                    stack["restart_backend"]()
+                    page.reload(wait_until="domcontentloaded")
+                    page.get_by_role("heading", name="Escalation oversight").wait_for(
+                        timeout=15000
+                    )
+                    persisted_row = page.locator("tr", has_text=ref_id).first
+                    persisted_row.wait_for(timeout=15000)
+                    assert (
+                        persisted_row.get_by_role("button", name="Approve").count() == 0
+                    )
 
                     page.get_by_role(
                         "link", name="AI & System Health", exact=True
