@@ -1218,3 +1218,10 @@ oversized, mislabelled or not a decodable image is rejected with a caller-safe
      docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
      ```
 - **Note on local validation**: On hosts without a Docker daemon installed, container image builds (`docker compose up --build`) cannot be executed locally; backend runtime dependencies (`backend/requirements.txt`, including `opencv-python-headless==4.10.0.84`), frontend production builds (`npm run build`), Compose YAML schemas, Nginx configs, and all application tests were verified directly.
+
+### 12.5 Automated CI (GitHub Actions)
+- **Workflow file:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+- **Triggers:** Pushes to `main` and `phase-10`, and pull requests targeting `main` (least-privilege `contents: read` token permissions).
+- **Backend job (Python 3.11 + PostgreSQL 17 service container):** Bootstraps PostgreSQL with `backend/scripts/init_db.sql`, runs `alembic upgrade head` and `python -m app.cli seed-db`, runs Ruff (`backend/app` and Phase 10 test/backup scripts), and runs `python -m pytest -q` under CI-only test credentials with `AGENT_USE_LLM=false` (live Ollama model tests skip automatically when no local Ollama server is present).
+- **Frontend job (Node 22):** Installs from `frontend/package-lock.json` (`npm ci`) and runs `npm run lint` (`oxlint`), `npm run test` (`vitest run`), `npx tsc -p tsconfig.app.json --noEmit`, `npx tsc -p tsconfig.node.json --noEmit`, and `npm run build`.
+- **Inspecting failed runs:** Open the repository's **Actions** tab on GitHub (`SAAIPRASATHS/Civie-Bridge` → **CivicBridge CI**), select the failing workflow run, and expand either the **backend** or **frontend** job step logs.
